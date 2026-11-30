@@ -52,3 +52,28 @@ def gate(contract: TaskContract, registry: Dict[str, Capability]) -> Tuple[bool,
     missing = [c for c in contract.required
                if not registry.get(c, Capability(c, False)).available]
     return (not missing), missing
+
+
+# ── 能力域（Stage 2）：把工具名聚合为可判定的域 ──
+TOOL_DOMAIN = {
+    "get_time": "readonly_time_calc",
+    "calculate": "readonly_time_calc",
+    "create_task": "task_crud",
+    "list_tasks": "task_crud",
+    "update_task": "task_crud",
+    "cancel_task": "task_crud",
+}
+SUPPORTED_DOMAINS = {"readonly_time_calc", "task_crud", "reminder", "web_research"}
+UNSUPPORTED_DOMAINS = {"gui_automation", "arbitrary_shell_exec", "system_registry_write"}
+
+
+def domains_for_tools(tool_names) -> set:
+    return {TOOL_DOMAIN.get(n, n) for n in tool_names}
+
+
+def missing_domains(required, tool_names) -> list:
+    """required 为 None/空表示没有显式诉求，不做拦截。"""
+    if not required:
+        return []
+    have = domains_for_tools(tool_names) | {"reminder"}
+    return sorted(set(required) - have)

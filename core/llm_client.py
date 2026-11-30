@@ -79,6 +79,7 @@ class LLMResponse:
     server_tool_calls: List[dict] = field(default_factory=list)
     annotations: List[dict] = field(default_factory=list)  # url_citation
     reasoning_content: "Optional[str]" = None
+    latency_ms: "Optional[float]" = None   # 总耗时（非流式）
 
 
 # ---------------------------------------------------------------------------
@@ -395,6 +396,7 @@ class DeepSeekLLMClient:
             usage=obj.get("usage"),
             model=obj.get("model", ""),
             reasoning_content=msg.get("reasoning_content"),
+            latency_ms=latency_ms,
         )
         _record_usage("chat_with_tools", result, latency_ms)
         return result

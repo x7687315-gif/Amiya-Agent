@@ -46,6 +46,31 @@
 
 ---
 
+## 补充任务：可观测 + 真实性基线（2026-11-30）
+
+- schema v7：`agent_run_step` 增加 5 个可观测字段（cache 缺失存 NULL）。
+- 成对数据集 12 组 / 24 条（A–D 四类），`tests/fixtures/truthfulness_pairs.json`。
+- `tests/test_truthfulness_baseline.py` 6 条；全量 663 passed。
+- 详见 `TASK_OBSERVABILITY_TRUTHFULNESS_HANDOFF.md`。
+
+## 补充任务：Runtime 四道真实性护栏（2026-11-30）
+
+- `ENABLE_STRICT_TRUTHFULNESS_GUARD`（默认 False）：预检 / 熔断 / 终局实证 / 能力清单。
+- 新状态：`abstained_unsupported`、`abstained_blocked`。
+- `tests/test_runtime_truthfulness.py` 4 条；全量 667 passed。
+- 详见 `STAGE_2_TRUTHFULNESS_GUARD.md`。
+
+## 补充任务：检索证据化（2026-11-30）
+
+- 证据卡 / 状态警示 / RRF / CRAG 有界重查模块与测试；开关默认关。
+- 全量 674 passed；详见 `STAGE_3_RETRIEVAL_GROUNDING.md`。
+
+## 补充任务：三层自治治理（2026-11-30）
+
+- Tier0 输出护栏 / Tier1 单调收紧 / Tier2 候选暂存（schema v8）。
+- `tests/test_autonomous_governance.py` 4 条；全量 678 passed。
+- 详见 `STAGE_4_AUTONOMOUS_GOVERNANCE.md`。
+
 ## 变更记录
 
 - **2026-11-30**：Stage 0 完成。审计 11 条断言（4 条过时 / 7 条成立）；修复

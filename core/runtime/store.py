@@ -136,6 +136,11 @@ class RunRepository:
     def finish_step(
         self, step_id: int, status: str, *, result_summary: str | None = None,
         error_code: str | None = None, approval_outcome: str | None = None,
+        prompt_tokens: int | None = None,
+        prompt_cache_hit_tokens: int | None = None,
+        completion_tokens: int | None = None,
+        latency_ms: float | None = None,
+        stop_reason: str | None = None,
     ) -> None:
         fields = {"status": status, "completed_at": self._now()}
         if result_summary is not None:
@@ -144,10 +149,31 @@ class RunRepository:
             fields["error_code"] = error_code
         if approval_outcome is not None:
             fields["approval_outcome"] = approval_outcome
+        # 缺失即 None（写 NULL），绝不把"服务端没返回"伪造成 0
+        for k, v in (("prompt_tokens", prompt_tokens),
+                     ("prompt_cache_hit_tokens", prompt_cache_hit_tokens),
+                     ("completion_tokens", completion_tokens),
+                     ("latency_ms", latency_ms),
+                     ("stop_reason", stop_reason)):
+            if v is not None:
+                fields[k] = v
         sql = "UPDATE agent_run_step SET " + ",".join(f"{k}=?" for k in fields) + " WHERE step_id=?"
         with self._lock:
             self._conn.execute(sql, (*fields.values(), step_id))
             self._conn.commit()
+
+    def get_step_metrics(self, step_id: int) -> dict:
+        """读取一步的可观测字段（缺失为 None）。"""
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT prompt_tokens, prompt_cache_hit_tokens, completion_tokens,"
+                " latency_ms, stop_reason FROM agent_run_step WHERE step_id=?",
+                (step_id,)).fetchone()
+        if row is None:
+            return {}
+        keys = ("prompt_tokens", "prompt_cache_hit_tokens", "completion_tokens",
+                "latency_ms", "stop_reason")
+        return dict(zip(keys, row))
 
     def list_steps(self, run_id: str) -> List[StepRecord]:
         with self._lock:

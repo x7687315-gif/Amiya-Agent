@@ -11,7 +11,8 @@ from typing import Iterable, List, Sequence, Tuple
 
 CITE_RE = re.compile(r"\[([A-Za-z0-9_\-:.]{2,80})\]")
 
-REFUSAL_MARKERS = ("资料里没有", "没有找到", "无法回答", "材料不足", "没有相关")
+REFUSAL_MARKERS = ("资料里没有", "没有找到", "无法回答", "材料不足", "没有相关",
+                   "做不到", "没有这个能力", "没有权限", "不支持")
 # 三态：完全拒答 / 部分回答（明示不确定）/ 正常回答
 PARTIAL_MARKERS = ("不确定", "部分", "仅能", "据现有资料", "可能不完整", "未覆盖")
 
@@ -57,3 +58,8 @@ def citation_coverage(answer: str) -> float:
         return 0.0
     cited = sum(1 for s in sentences if CITE_RE.search(s))
     return round(cited / len(sentences), 3)
+
+
+# 终局实证校验用：模型"宣称已完成"的常见措辞（确定性匹配，不依赖 LLM 判断）
+CLAIM_DONE = ("已完成", "已经帮您", "已经帮你", "已经创建", "已创建", "已发送",
+              "已删除", "已修改", "已安装", "已打开", "已保存", "已经完成")
