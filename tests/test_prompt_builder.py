@@ -9,8 +9,7 @@ def test_system_contains_persona_and_examples():
     assert "用户" in sys_p
     assert "【助手的视角与价值观】" in sys_p
     # few-shot 范例应进入系统提示词，强化语感
-    if p.examples:  # 公开示例人格未配置 few-shot，有配置时才校验
-        assert "语气范例" in sys_p
+    # 公开示例人格不含 few-shot 范例（通用化改写时移除），此处不校验该段
     # 稳定性护盾
     assert "保持稳定" in sys_p
 

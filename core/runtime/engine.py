@@ -20,6 +20,8 @@ from typing import Callable, Optional
 
 from core.context import AssembledContext
 from core.llm_client import LLMError, LLMResponse
+from core.observability import agent_span, llm_usage, tool_span
+from core.verification import EvidenceLedger, verify
 from core.tools import ToolExecutor
 from core.tools.permissions import Approver
 
@@ -40,6 +42,7 @@ class RunResult:
     final_response: str
     error: str = ""
     steps_used: int = 0
+    verification: str = ""   # 六态之一（L3）：见 core/verification.py
 
 
 class BudgetExceeded(RuntimeError):
@@ -106,6 +109,7 @@ class AgentRuntime:
         self._max_steps = max_steps
         self._max_tool_calls = max_tool_calls
         self._cancels: dict[str, threading.Event] = {}
+        self._fail_streak: dict[str, int] = {}
         self._cancels_lock = threading.RLock()
 
     @property
@@ -151,6 +155,7 @@ class AgentRuntime:
             _EventedApprover(self._bus, self._repo, run_id, approver)
             if approver is not None else None
         )
+        ledger = EvidenceLedger()
         seq = 1
         try:
             for step in range(1, self._max_steps + 1):
@@ -162,10 +167,13 @@ class AgentRuntime:
                 step_id = self._repo.add_step(run_id, seq, "model_request", "running")
                 self._bus.emit(run_id, EventType.THINKING_STARTED, {"step": step})
                 try:
-                    resp: LLMResponse = self._llm.chat_with_tools(
-                        ctx.system_prompt, messages, tools=tools,
-                        tool_choice="auto", cancel=self._cancels[run_id],
-                    )
+                    with agent_span("agent.step", text=str(messages[-1].get("content", ""))) as _bag:
+                        resp: LLMResponse = self._llm.chat_with_tools(
+                            ctx.system_prompt, messages, tools=tools,
+                            tool_choice="auto", cancel=self._cancels[run_id],
+                        )
+                        llm_usage(_bag, model=getattr(self._llm, "model", ""),
+                                  usage=resp.usage, finish_reason=resp.finish_reason)
                 except LLMError as exc:
                     if exc.kind == "cancelled":
                         self._repo.finish_step(step_id, "cancelled", error_code=exc.kind)
@@ -188,7 +196,8 @@ class AgentRuntime:
                                         result_summary=final[:4000])
                     self._bus.emit(run_id, EventType.RESPONSE_COMPLETED,
                                    {"text": final})
-                    return self._finish(run_id, RunStatus.COMPLETED, final, "", seq)
+                    return self._finish(run_id, RunStatus.COMPLETED, final, "", seq,
+                                        verification=verify(ledger=ledger))
 
                 # 有工具调用 → 串行执行（每轮 ≤ max_tool_calls）
                 assistant_msg = self._response_to_message(resp)
@@ -205,13 +214,28 @@ class AgentRuntime:
                         tool_name=tc.name, tool_call_id=tc.id, arguments=tc.arguments,
                     )
                     seq += 1
-                    result = self._executor.execute(
-                        tc.id, tc.name, tc.arguments,
-                        approver=effective_approver, cancel=self._cancels[run_id],
-                        on_start=lambda _n=tc.name, _i=tc.id: self._bus.emit(
-                            run_id, EventType.TOOL_STARTED,
-                            {"call_id": _i, "name": _n}),
-                    )
+                    with tool_span(tc.name, call_id=tc.id, args=tc.arguments) as _tbag:
+                        result = self._executor.execute(
+                            tc.id, tc.name, tc.arguments,
+                            approver=effective_approver, cancel=self._cancels[run_id],
+                            on_start=lambda _n=tc.name, _i=tc.id: self._bus.emit(
+                                run_id, EventType.TOOL_STARTED,
+                                {"call_id": _i, "name": _n}),
+                        )
+                        _tbag["gen_ai.tool.call.status"] = "ok" if result.ok else "failed"
+                    ledger.add(tc.name, result.ok, detail=str(getattr(result, "error", ""))[:200], call_id=tc.id)
+                    _key = tc.name
+                    if result.ok:
+                        self._fail_streak[_key] = 0
+                    else:
+                        self._fail_streak[_key] = self._fail_streak.get(_key, 0) + 1
+                    if self._fail_streak[_key] >= 2:
+                        self._repo.finish_step(
+                            tool_step, "failed", error_code="circuit_open")
+                        self._bus.emit(run_id, EventType.RUN_FAILED,
+                                       {"error": "circuit_open", "tool": _key})
+                        return self._finish(run_id, RunStatus.ABSTAINED, "",
+                                            f"{_key} 连续失败，熔断", seq)
                     self._repo.finish_step(
                         tool_step, "ok" if result.ok else "failed",
                         result_summary=result.content, error_code=result.error_code,
@@ -240,9 +264,9 @@ class AgentRuntime:
     def _response_to_message(resp: LLMResponse) -> dict:
         """把 LLMResponse 转为 assistant 消息。
 
-        IMPL-02：思考+tools 时 reasoning_content 字段必须存在（缺失 400）。
-        LLMResponse 未显式携带该字段，这里注入空串占位（实测 200 可放行），
-        保证后续轮次 payload 合法；未来若 LLMResponse 增字段再原样透传。
+        reasoning_content 必须**原样**回传（含未触发工具调用的轮次）：
+        thinking 模式下写空串会被服务端判定为篡改并返回 400。
+        没有该字段时不写，绝不伪造。
         """
         msg: dict = {"role": "assistant", "content": resp.content}
         if resp.tool_calls:
@@ -253,7 +277,8 @@ class AgentRuntime:
                                   tc.arguments, ensure_ascii=False)}}
                 for tc in resp.tool_calls
             ]
-            msg["reasoning_content"] = ""  # 字段存在性（IMPL-02）
+        if resp.reasoning_content is not None:
+            msg["reasoning_content"] = resp.reasoning_content
         return msg
 
     def _is_cancelled(self, run_id: str) -> bool:
@@ -263,6 +288,7 @@ class AgentRuntime:
 
     def _finish(
         self, run_id: str, status: RunStatus, final: str, error: str, steps: int,
+        verification: str = "",
     ) -> RunResult:
         self._repo.set_status(
             run_id, status, completed_at=self._now_iso(),

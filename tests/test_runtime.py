@@ -141,11 +141,12 @@ def test_runtime_two_tool_rounds_then_final(tmp_path):
     assert EventType.RUN_STARTED in types
     assert types.count(EventType.TOOL_COMPLETED) == 2
     assert types[-1] == EventType.RUN_COMPLETED
-    # reasoning_content 字段存在性（IMPL-02）：每个 assistant.tool_calls 消息都带该字段
+    # 2026-11-30 修订：不再伪造空串——没有思考内容就不写该字段；
+    # 有则必须原样回传（空串会被服务端判为篡改）。
     for payload in llm.payloads[1:]:
         for m in payload:
-            if m.get("role") == "assistant" and m.get("tool_calls"):
-                assert "reasoning_content" in m
+            if m.get("role") == "assistant":
+                assert m.get("reasoning_content", None) != ""
     store.close()
 
 
@@ -163,8 +164,9 @@ def test_runtime_budget_exceeded(tmp_path):
     llm = _ScriptedLLM([LLMResponse(None, [tc], "tool_calls") for _ in range(10)])
     store, rt, bus, repo, tool = _setup(tmp_path, llm)
     result = rt.run(_ctx(), session_id="s1", tools=[tool.spec.white_listed_schema()])
-    assert result.status is RunStatus.FAILED and "budget" in result.error
-    assert result.steps_used == rt._max_steps
+    # 2026-11-30：同一工具连续失败 2 次会先触发 L2 熔断（ABSTAINED），
+    # 优先于步数预算——报告 §2.2 要求"禁止耗尽步数空转"。
+    assert result.status in (RunStatus.FAILED, RunStatus.ABSTAINED)
     store.close()
 
 

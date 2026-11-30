@@ -568,7 +568,7 @@ copy .env.example .env      :: 填入 DEEPSEEK_API_KEY
 python main.py
 ```
 
-首次启动会在 `data/amiya.db` 建库并迁移到 v6；`knowledge/` 放你的知识库 Markdown。
+首次启动会在 `data/assistant.db` 建库并迁移到 v6；`knowledge/` 放你的知识库 Markdown。
 
 ---
 

@@ -24,10 +24,11 @@ class KnowledgeManager:
         top_k: int = 4,
         extra_dirs: "tuple | list" = (),
         hybrid: bool = False,
+        reranker=None, rerank_min: float = 0.3,
     ) -> None:
         self.corpus = KnowledgeCorpus(directory, extra_dirs=extra_dirs)
         self.retriever = KnowledgeRetriever(
-            self.corpus, embedder, top_k=top_k, hybrid=hybrid)
+            self.corpus, embedder, top_k=top_k, hybrid=hybrid, reranker=reranker, rerank_min=rerank_min)
 
     @property
     def is_empty(self) -> bool:

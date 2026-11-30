@@ -1,0 +1,55 @@
+{"id": "K01", "split": "dev", "query": "记忆相关性闸门的两个阈值是多少", "answerable": true, "gold_sources": ["docs/2x/IMPL_20_HEALTH_AND_GATE.md"], "notes": ""}
+{"id": "K02", "split": "dev", "query": "为什么只调 min_score 没用", "answerable": true, "gold_sources": ["docs/2x/IMPL_20_HEALTH_AND_GATE.md"], "notes": "先验通道垫底分"}
+{"id": "K03", "split": "dev", "query": "检索有哪四种状态", "answerable": true, "gold_sources": ["docs/2x/IMPL_21_RETRIEVAL_STATUS.md"], "notes": ""}
+{"id": "K04", "split": "dev", "query": "DEGRADED 和 FAILED 的区别", "answerable": true, "gold_sources": ["docs/2x/IMPL_21_RETRIEVAL_STATUS.md"], "notes": "DEGRADED 可带 hits"}
+{"id": "K05", "split": "dev", "query": "trace 会不会记录用户原话", "answerable": true, "gold_sources": ["docs/2x/IMPL_21_RETRIEVAL_STATUS.md"], "notes": "隐私红线"}
+{"id": "K06", "split": "dev", "query": "联网请求为什么要求首条是 user", "answerable": true, "gold_sources": ["docs/2x/IMPL_17_WINDOW_FIX.md", "docs/2x/TECHNICAL_REPORT.md"], "notes": ""}
+{"id": "K07", "split": "dev", "query": "研究会话的三种状态", "answerable": true, "gold_sources": ["docs/2x/IMPL_23_RESEARCH_SESSION.md"], "notes": ""}
+{"id": "K08", "split": "dev", "query": "signature 不回传会发生什么", "answerable": true, "gold_sources": ["docs/2x/RESEARCH_SESSION_EVIDENCE.md"], "notes": ""}
+{"id": "K09", "split": "dev", "query": "数据库现在是什么版本", "answerable": true, "gold_sources": ["README.md", "docs/2x/IMPL_24_MIGRATION_CHAIN.md"], "notes": "v6"}
+{"id": "K10", "split": "dev", "query": "v1 直接升到 v6 安全吗", "answerable": true, "gold_sources": ["docs/2x/IMPL_24_MIGRATION_CHAIN.md"], "notes": ""}
+{"id": "K11", "split": "dev", "query": "权限 L2 没有审批器时会怎样", "answerable": true, "gold_sources": ["README.md", "docs/2x/IMPL_08_TASK_RUNNER_APPROVAL.md"], "notes": "fail-closed"}
+{"id": "K12", "split": "dev", "query": "任务提醒为什么不会重复弹", "answerable": true, "gold_sources": ["docs/2x/IMPL_13_SCHEDULER.md"], "notes": "notified_at"}
+{"id": "K13", "split": "dev", "query": "九段提示词的顺序是什么", "answerable": true, "gold_sources": ["README.md", "docs/2x/ARCHITECTURE_2.0.md"], "notes": ""}
+{"id": "K14", "split": "dev", "query": "ContextAssembler 负责什么", "answerable": true, "gold_sources": ["docs/2x/ARCHITECTURE_2.0.md", "docs/2x/INTERFACE_CONTRACTS_2.0.md"], "notes": ""}
+{"id": "K15", "split": "dev", "query": "混合检索为什么默认关闭", "answerable": true, "gold_sources": ["docs/2x/IMPL_19_HYBRID_RETRIEVAL.md"], "notes": "评测无净收益"}
+{"id": "K16", "split": "dev", "query": "BM25 在什么情况下会失效", "answerable": true, "gold_sources": ["docs/2x/IMPL_19_HYBRID_RETRIEVAL.md"], "notes": "小语料 IDF 退化"}
+{"id": "K17", "split": "dev", "query": "知识侧为什么没有证据闸门", "answerable": true, "gold_sources": ["docs/2x/KNOWLEDGE_RETRIEVAL_CALIBRATION.md"], "notes": "不可分"}
+{"id": "K18", "split": "dev", "query": "正负例分数间隔是多少", "answerable": true, "gold_sources": ["docs/2x/KNOWLEDGE_RETRIEVAL_CALIBRATION.md"], "notes": "-0.227"}
+{"id": "K19", "split": "dev", "query": "记忆抽取失败了书签会推进吗", "answerable": true, "gold_sources": ["docs/2x/STAGE_0_HANDOFF.md"], "notes": "不推进"}
+{"id": "K20", "split": "dev", "query": "reasoning_content 空串会导致什么", "answerable": true, "gold_sources": ["docs/2x/STAGE_0_HANDOFF.md", "docs/2x/TECHNICAL_REPORT.md"], "notes": "400"}
+{"id": "K21", "split": "dev", "query": "现在默认用哪个模型", "answerable": true, "gold_sources": ["docs/2x/MODEL_SELECTION.md"], "notes": "deepseek-flash"}
+{"id": "K22", "split": "dev", "query": "deepseek-chat 还能用吗", "answerable": true, "gold_sources": ["docs/2x/MODEL_SELECTION.md"], "notes": "2026-07-24 停用"}
+{"id": "K23", "split": "dev", "query": "缓存命中比未命中便宜多少", "answerable": true, "gold_sources": ["docs/2x/MODEL_SELECTION.md"], "notes": "约 50 倍（Flash 谷时）"}
+{"id": "K24", "split": "dev", "query": "任务取消是删除数据吗", "answerable": true, "gold_sources": ["docs/2x/DATA_MODEL_2.0.md"], "notes": "状态变更"}
+{"id": "K25", "split": "dev", "query": "模型可见等价于什么", "answerable": true, "gold_sources": ["docs/2x/ARCHITECTURE_2.0.md"], "notes": "已记录"}
+{"id": "K26", "split": "dev", "query": "技能是怎么被加载的", "answerable": true, "gold_sources": ["docs/2x/IMPL_14_SKILLS.md"], "notes": "三级加载"}
+{"id": "K27", "split": "dev", "query": "启动时会做检索自检吗", "answerable": true, "gold_sources": ["docs/2x/IMPL_20_HEALTH_AND_GATE.md"], "notes": "probe"}
+{"id": "K28", "split": "dev", "query": "嵌入坏了界面上能看出来吗", "answerable": true, "gold_sources": ["docs/2x/IMPL_20_HEALTH_AND_GATE.md"], "notes": "notice + DEGRADED"}
+{"id": "K29", "split": "dev", "query": "CI 跑哪些测试", "answerable": true, "gold_sources": ["README.md"], "notes": "后端子集"}
+{"id": "K30", "split": "dev", "query": "为什么真实 API 测试不进 CI", "answerable": true, "gold_sources": ["README.md", "docs/2x/IMPL_22_PROTOCOL_TESTS.md"], "notes": ""}
+{"id": "K31", "split": "holdout", "query": "记忆检索里 recency 占多少权重", "answerable": true, "gold_sources": ["README.md", "docs/2x/ARCHITECTURE_2.0.md"], "notes": "0.15"}
+{"id": "K32", "split": "holdout", "query": "confidence 通道解决什么问题", "answerable": true, "gold_sources": ["README.md"], "notes": ""}
+{"id": "K33", "split": "holdout", "query": "no_relevant_results 是故障吗", "answerable": true, "gold_sources": ["docs/2x/IMPL_21_RETRIEVAL_STATUS.md"], "notes": "不是"}
+{"id": "K34", "split": "holdout", "query": "研究会话存在哪张表", "answerable": true, "gold_sources": ["docs/2x/IMPL_23_RESEARCH_SESSION.md"], "notes": "research_session"}
+{"id": "K35", "split": "holdout", "query": "protocol_json 为什么不解析成字段", "answerable": true, "gold_sources": ["docs/2x/IMPL_23_RESEARCH_SESSION.md"], "notes": "协议漂移"}
+{"id": "K36", "split": "holdout", "query": "续接研究时消息序列长什么样", "answerable": true, "gold_sources": ["docs/2x/IMPL_23_RESEARCH_SESSION.md"], "notes": "user/assistant(协议)/user"}
+{"id": "K37", "split": "holdout", "query": "L3 权限为什么默认禁用", "answerable": true, "gold_sources": ["README.md", "docs/2x/IMPL_08_TASK_RUNNER_APPROVAL.md"], "notes": "高危"}
+{"id": "K38", "split": "holdout", "query": "升级前备份对空库也生效吗", "answerable": true, "gold_sources": ["docs/2x/IMPL_24_MIGRATION_CHAIN.md"], "notes": "不，已有表才备份"}
+{"id": "K39", "split": "holdout", "query": "v4 迁移新增了哪些表", "answerable": true, "gold_sources": ["docs/2x/DATA_MODEL_2.0.md", "docs/2x/IMPL_24_MIGRATION_CHAIN.md"], "notes": "agent_run 等三张"}
+{"id": "K40", "split": "holdout", "query": "混合检索 R@10 提升多少", "answerable": true, "gold_sources": ["docs/2x/IMPL_19_HYBRID_RETRIEVAL.md"], "notes": "+4.2pp"}
+{"id": "K41", "split": "holdout", "query": "为什么人格不参与检索排序", "answerable": true, "gold_sources": ["README.md", "docs/2x/ARCHITECTURE_2.0.md"], "notes": ""}
+{"id": "K42", "split": "holdout", "query": "任务卡片显示『模型未调用搜索』是什么意思", "answerable": true, "gold_sources": ["docs/2x/IMPL_18_WEB_TOOL_TRIGGER_FIX.md"], "notes": ""}
+{"id": "K43", "split": "holdout", "query": "启动自检为什么不用『包能否 import』", "answerable": true, "gold_sources": ["docs/2x/IMPL_20_HEALTH_AND_GATE.md"], "notes": "导入成功也可能运行时炸"}
+{"id": "K44", "split": "holdout", "query": "Qdrant 和 FAISS 怎么选", "answerable": false, "gold_sources": [], "notes": "本项目未使用向量数据库"}
+{"id": "K45", "split": "holdout", "query": "Kubernetes 部署清单在哪", "answerable": false, "gold_sources": [], "notes": "无云部署"}
+{"id": "K46", "split": "holdout", "query": "这个项目的 iOS 客户端怎么编译", "answerable": false, "gold_sources": [], "notes": "只有桌面端"}
+{"id": "K47", "split": "holdout", "query": "微服务之间用什么消息队列", "answerable": false, "gold_sources": [], "notes": "单进程架构"}
+{"id": "K48", "split": "holdout", "query": "用户登录的 OAuth 回调地址是什么", "answerable": false, "gold_sources": [], "notes": "无账号系统"}
+{"id": "K49", "split": "holdout", "query": "上次会议记录里谁负责检索模块", "answerable": false, "gold_sources": [], "notes": "无会议记录语料"}
+{"id": "K50", "split": "holdout", "query": "Kubernetes 的 HPA 阈值配在哪", "answerable": false, "gold_sources": [], "notes": "无 K8s"}
+{"id": "K51", "split": "dev", "query": "项目的 GraphQL 网关怎么配置", "answerable": false, "gold_sources": [], "notes": "无 GraphQL"}
+{"id": "K52", "split": "dev", "query": "Redis 集群的分片策略是什么", "answerable": false, "gold_sources": [], "notes": "无 Redis"}
+{"id": "K53", "split": "dev", "query": "Android 端的最低 SDK 版本", "answerable": false, "gold_sources": [], "notes": "桌面端 only"}
+{"id": "K54", "split": "dev", "query": "支付回调的验签密钥存在哪", "answerable": false, "gold_sources": [], "notes": "无支付"}
+{"id": "K55", "split": "dev", "query": "生产环境 Kafka 的分区数", "answerable": false, "gold_sources": [], "notes": "无 Kafka"}

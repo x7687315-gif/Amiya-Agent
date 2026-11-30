@@ -50,6 +50,7 @@ class Settings:
     knowledge_dir: str  # 角色知识库目录（knowledge/*.md，Knowledge RAG 语料）
     knowledge_top_k: int  # 每轮注入提示词的最相关知识片段条数
     knowledge_extra_dirs: tuple  # 额外语料目录（逗号分隔），如 docs/2x：不复制、直接读原目录
+    knowledge_rerank: bool  # 精排（cross-encoder），默认关
     knowledge_hybrid: bool  # R1 混合检索：True=向量+BM25 经 RRF 融合；False=旧的两通道加权（默认）
     extract_auto: bool  # 是否自动抽取候选记忆（默认 False；手动整理优先）
     default_extract_window: int  # 自动抽取窗口（轮数）；10 轮上下文足够避免碎片化
@@ -63,6 +64,15 @@ class Settings:
     ui_right_width: int  # 右栏宽度（可拖拽调节，持久化；默认 300）
     ui_layout: str  # 启动布局模式（P1 提交 5 起）：new=新外壳（默认，侧栏可隐藏）；legacy=旧三栏（回退）
     runtime_enabled: bool  # 2.x Hybrid 灰度总开关：False=普通聊天走快路径（默认，零行为变化）；True=模型提出工具调用时移交 Agent Runtime
+    # ── Stage 1：三 Profile 分离（Chat / Agent / Research）──
+    prompt_prefix_freeze: bool  # Stage 1：静态前缀冻结（缓存命中前提）
+    chat_model: str            # 陪伴路径：低延迟，thinking 必须关闭
+    chat_thinking: str         # "disabled" / "default"
+    agent_model: str           # 任务路径：可开思考
+    agent_thinking: str
+    agent_reasoning_effort: str  # low / high / max
+    research_model: str        # 联网路径：web tools 绑定 flash
+    research_thinking: str
     research_session_enabled: bool  # 研究会话：保存并回传服务端工具协议状态（默认开）
     research_session_ttl_hours: float  # 会话有效期（小时）
     research_session_max_chars: int  # 单会话累计字符上限，超限则重启
@@ -109,6 +119,7 @@ def load_settings() -> Settings:
             part.strip() for part in (os.getenv("KNOWLEDGE_EXTRA_DIRS") or "").split(",")
             if part.strip()
         ),
+        knowledge_rerank=_env_bool("KNOWLEDGE_RERANK", False),
         knowledge_hybrid=_env_bool("KNOWLEDGE_HYBRID", False),
         extract_auto=_env_bool("EXTRACT_AUTO", False),
         default_extract_window=int(os.getenv("DEFAULT_EXTRACT_WINDOW", "10")),
@@ -122,6 +133,14 @@ def load_settings() -> Settings:
         ui_layout=(os.getenv("UI_LAYOUT") or "new").strip(),
         ui_right_width=int(os.getenv("UI_RIGHT_WIDTH") or "300"),
         runtime_enabled=_env_bool("RUNTIME_ENABLED", False),
+        prompt_prefix_freeze=_env_bool("PROMPT_PREFIX_FREEZE", True),
+        chat_model=os.getenv("CHAT_MODEL") or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash",
+        chat_thinking=os.getenv("CHAT_THINKING", "disabled"),
+        agent_model=os.getenv("AGENT_MODEL") or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash",
+        agent_thinking=os.getenv("AGENT_THINKING", "enabled"),
+        agent_reasoning_effort=os.getenv("AGENT_REASONING_EFFORT", "high"),
+        research_model=os.getenv("RESEARCH_MODEL") or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash",
+        research_thinking=os.getenv("RESEARCH_THINKING", "enabled"),
         research_session_enabled=_env_bool("RESEARCH_SESSION_ENABLED", True),
         research_session_ttl_hours=float(os.getenv("RESEARCH_SESSION_TTL_HOURS", "24")),
         research_session_max_chars=int(os.getenv("RESEARCH_SESSION_MAX_CHARS", "60000")),
