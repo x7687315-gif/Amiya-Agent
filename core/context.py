@@ -44,6 +44,9 @@ class AssembledContext:
     hits: List[RetrievalHit] = field(default_factory=list)
     emotion: str = "calm"
     metadata: dict = field(default_factory=dict)
+    # 前缀冻结开启时，每轮会变的内容（时间/情绪/记忆/知识）放这里，
+    # 由调用方拼到**本轮 user 消息**前，而不是塞进 system。
+    user_prefix: str = ""
 
 
 class ContextAssembler:
@@ -58,6 +61,7 @@ class ContextAssembler:
         memory_top_k: int = 5,
         knowledge: "Optional[KnowledgeManager]" = None,
         knowledge_top_k: int = 4,
+        freeze_prefix: bool = False,
     ) -> None:
         self._pb = prompt_builder
         self._pm = persona_manager
@@ -65,6 +69,7 @@ class ContextAssembler:
         self._memory_top_k = memory_top_k
         self._knowledge = knowledge
         self._knowledge_top_k = knowledge_top_k
+        self._freeze_prefix = freeze_prefix
 
     def assemble(
         self,
@@ -119,22 +124,40 @@ class ContextAssembler:
         # 九段 system prompt（原 :251-260）——参数与顺序逐字保留
         relationship_block = self._pm.relationship_block()
         behavior_block = self._pm.behavior_block()
-        system_prompt = self._pb.build_system(
-            memory_block=memory_block,
-            knowledge_block=knowledge_block,
-            relationship_block=relationship_block,
-            behavior_block=behavior_block,
-            emotion_block=_emotion.emotion_block(current_emotion),
-            skills_block=skills_block,
-            now=now or datetime.now(),
-        )
+        emotion_block = _emotion.emotion_block(current_emotion)
+        _now = now or datetime.now()
+        if self._freeze_prefix:
+            # 静态段冻结：system 里不再出现时间/情绪/记忆/知识，
+            # 保证连续两轮的 system 逐字节相同（缓存命中前提）。
+            system_prompt = self._pb.build_system(
+                relationship_block=relationship_block,
+                behavior_block=behavior_block,
+                skills_block=skills_block,
+                freeze_dynamic=True,
+            )
+            user_prefix = self._pb.build_dynamic_block(
+                knowledge_block=knowledge_block, memory_block=memory_block,
+                emotion_block=emotion_block, now=_now)
+        else:
+            system_prompt = self._pb.build_system(
+                memory_block=memory_block,
+                knowledge_block=knowledge_block,
+                relationship_block=relationship_block,
+                behavior_block=behavior_block,
+                emotion_block=emotion_block,
+                skills_block=skills_block,
+                now=_now,
+            )
+            user_prefix = ""
 
         return AssembledContext(
             system_prompt=system_prompt,
             hits=hits,
             emotion=current_emotion,
+            user_prefix=user_prefix,
             metadata={
                 "source": "context_assembler",
+                "prefix_frozen": self._freeze_prefix,
                 "knowledge_used": bool(knowledge_block),
                 # 检索状态（仅供 UI/日志：区分"没检索到"与"检索坏了"）
                 "retrieval": {

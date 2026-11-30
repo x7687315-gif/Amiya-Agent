@@ -31,6 +31,39 @@ class PromptBuilder:
     def __init__(self, persona: Persona) -> None:
         self.persona = persona
 
+    def build_dynamic_block(
+        self,
+        *,
+        knowledge_block: Optional[str] = None,
+        memory_block: Optional[str] = None,
+        emotion_block: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> str:
+        """把**每轮会变**的内容打包成一段，拼到 user 消息前缀。
+
+        为什么要移出 system：system 里的时间/情绪/检索结果每轮都变，
+        会导致前缀缓存整段失效（报告 §2.1：缓存命中价差 30–50 倍）。
+        动态块必须标注"非人格设定"，避免模型把它当成人格的一部分。
+        """
+        parts: List[str] = []
+        if now is not None:
+            wd = _WEEKDAY_ZH[now.weekday()]
+            parts.append(
+                f"【当前时间】现在是{now.year}年{now.month}月{now.day}日"
+                f" 星期{wd} {now.strftime('%H:%M')}。"
+                "涉及「今天 / 昨天 / 现在」等时间话题时以此为准。")
+        if emotion_block:
+            parts.append(emotion_block)
+        if memory_block:
+            parts.append("【相关用户记忆】\n" + memory_block +
+                         "\n以上是你长期记得的、与用户有关的事。相关时自然呼应，"
+                         "不要生硬提及；若与用户当下说法冲突，以用户当下表达为准。")
+        if knowledge_block:
+            parts.append(knowledge_block)
+        if not parts:
+            return ""
+        return ("【本轮上下文｜非人格设定，仅本轮有效】\n" + "\n".join(parts) + "\n")
+
     def build_system(
         self,
         *,
@@ -41,6 +74,7 @@ class PromptBuilder:
         emotion_block: Optional[str] = None,
         skills_block: Optional[str] = None,
         now: Optional[datetime] = None,
+        freeze_dynamic: bool = False,
     ) -> str:
         p = self.persona
         idn = p.identity
@@ -57,7 +91,7 @@ class PromptBuilder:
 
         # 1.5 当前时间（每轮重建 system 时取本机时钟）：助手知道"今天几号、
         # 现在几点"，时间相关的话题（今天/昨天/早晚问候）不再靠猜。
-        if now is not None:
+        if now is not None and not freeze_dynamic:
             wd = _WEEKDAY_ZH[now.weekday()]
             parts.append(
                 f"【当前时间】现在是{now.year}年{now.month}月{now.day}日"
@@ -72,11 +106,11 @@ class PromptBuilder:
 
         # 3（可选）. 角色知识注入（Knowledge RAG）：检索到的设定/世界观/风格片段。
         # 知识定义"助手是谁"，记忆是"关于用户的过往"，二者来源与存储彻底隔离。
-        if knowledge_block:
+        if knowledge_block and not freeze_dynamic:
             parts.append(knowledge_block)
 
         # 4（可选）. 长期记忆注入（Top-K 动态检索）：命中相关记忆才追加，不灌全部长期记忆。
-        if memory_block:
+        if memory_block and not freeze_dynamic:
             parts.append(
                 "【相关用户记忆】\n"
                 + memory_block
@@ -90,7 +124,7 @@ class PromptBuilder:
             parts.append(relationship_block)
 
         # 6（可选）. 当前情绪注入（Emotion 支柱，暂仅留 seam，不接入真实模型）。
-        if emotion_block:
+        if emotion_block and not freeze_dynamic:
             parts.append(emotion_block)
 
         # 7（可选）. 行为准则与边界（Behavior rules + 知识边界）。
@@ -140,7 +174,7 @@ class PromptBuilder:
             lines = []
             for ex in examples:
                 u = ex.get("user")
-                a = ex.get("amiya") or ex.get("assistant")  # 兼容通用人格的键名
+                a = ex.get("amiya")
                 if u and a:
                     lines.append(f"用户：{u}")
                     lines.append(f"助手：{a}")

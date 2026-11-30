@@ -61,6 +61,7 @@ class TaskRunner:
         *,
         on_event: Optional[Callable] = None,
         trigger: str = "task",
+        contract=None,
     ) -> RunResult:
         """执行一次任务。返回 RunResult；错误已被 Runtime 收敛，不向 UI 抛异常。
 
@@ -70,6 +71,17 @@ class TaskRunner:
         并发调用直接返回一个 FAILED 结果而不是阻塞——UI 侧本来就有 busy 态，
         这里只是不让第二个调用把第一个的取消 Event 覆盖掉。
         """
+        # L1 静态门控：有契约就先判能力，缺能力直接 blocked，绝不进工具循环
+        if contract is not None:
+            from core.capabilities import build_registry, gate
+            names = [s.get("function", {}).get("name", "")
+                     for s in self._stack.registry.schemas()]
+            ok, missing = gate(contract, build_registry(names))
+            if not ok:
+                return RunResult("", RunStatus.FAILED, "",
+                                 "缺少能力：" + ",".join(missing),
+                                 verification="blocked")
+
         with self._lock:
             if self._running:
                 return RunResult("", RunStatus.FAILED, "", "已有任务在执行")

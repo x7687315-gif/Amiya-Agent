@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import logging
+from enum import Enum
 from typing import TYPE_CHECKING, Dict, List
 
 from .extractor import ExtractedMemory, MemoryExtractor
@@ -147,6 +148,15 @@ def parse_json_array(text: str, *, max_candidates: int = 5) -> List[ExtractedMem
     return out
 
 
+class ExtractionStatus(str, Enum):
+    """抽取结果四态：决定书签是否推进（失败不推进，避免记忆永久丢失）。"""
+
+    SUCCESS_WITH_CANDIDATES = "success_with_candidates"
+    SUCCESS_NO_CANDIDATES = "success_no_candidates"
+    FAILED_RETRYABLE = "failed_retryable"
+    FAILED_PERMANENT = "failed_permanent"
+
+
 class ExtractionEngine:
     """把"近 N 轮对话"变成候选记忆并送进闸门。
 
@@ -178,8 +188,23 @@ class ExtractionEngine:
         任何异常（LLM 调用失败 / 解析失败 / 入库失败）都**静默降级**为返回 []
         ——抽取永远不能崩对话。window 为空也直接返回 []（无可抽内容）。
         """
+        status, ids = self.extract_with_status(window, max_candidates=max_candidates)
+        return ids
+
+    def extract_with_status(
+        self,
+        window: List[Dict[str, str]],
+        *,
+        max_candidates: int = 5,
+        source_msg_id: "int | None" = None,
+    ):
+        """返回 (ExtractionStatus, 候选 id 列表)。
+
+        书签只能在本方法返回 SUCCESS_* 时推进——失败批次必须留待重试，
+        否则一次超时就会让那批对话永久无法进入记忆（2026-11-30 审计 P0）。
+        """
         if not window:
-            return []
+            return ExtractionStatus.SUCCESS_NO_CANDIDATES, []
         try:
             if self._json_mode and hasattr(self._llm, "chat_with_tools"):
                 resp = self._llm.chat_with_tools(
@@ -201,9 +226,18 @@ class ExtractionEngine:
             # 静默降级但必须留痕：EXTRACT_AUTO 开启后若 API key 失效，
             # 这里是唯一能发现"抽取链路已死"的地方
             log.warning("记忆抽取 LLM 调用失败（本轮返回空候选）：%s", e)
-            return []
+            return ExtractionStatus.FAILED_RETRYABLE, []
         items = parse_json_array(raw, max_candidates=max_candidates)
         if not items:
-            return []
+            return ExtractionStatus.SUCCESS_NO_CANDIDATES, []
+        if source_msg_id:
+            # ExtractedMemory 是 frozen dataclass，必须 replace 而不是赋值
+            from dataclasses import replace
+            items = [
+                replace(it, source_msg_id=source_msg_id)
+                if getattr(it, "source_msg_id", None) is None else it
+                for it in items
+            ]
         # 唯一写路径：经 MemoryExtractor → MemoryManager.propose → memory_candidate
-        return self._extractor.propose_many(items)
+        ids = self._extractor.propose_many(items)
+        return ExtractionStatus.SUCCESS_WITH_CANDIDATES, ids

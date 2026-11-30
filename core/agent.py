@@ -54,6 +54,7 @@ class Agent:
         knowledge_top_k: int = 4,
         *,
         extractor: "Optional[ExtractionEngine]" = None,
+        prefix_freeze: bool = False,
         extract_auto: bool = False,
         default_extract_window: int = 10,
         manual_extract_window: int = 20,
@@ -105,9 +106,11 @@ class Agent:
             persona_manager=self._persona_manager,
             memory=memory, memory_top_k=memory_top_k,
             knowledge=knowledge, knowledge_top_k=knowledge_top_k,
+            freeze_prefix=prefix_freeze,
         )
         # 记忆抽取（Step 2.7 M2.1）：可选依赖，默认不触发
         self._extractor = extractor
+        self._extract_fail_count = 0
         self._extract_auto = extract_auto
         self._default_extract_window = default_extract_window
         self._manual_extract_window = manual_extract_window
@@ -235,16 +238,41 @@ class Agent:
             return []
         # 只把中性 role/content 喂给抽取引擎，绝不混入助手 system prompt（三柱隔离）
         window = [{"role": t["role"], "content": t["content"]} for t in turns]
+        # 候选的来源消息：取本批最后一条 user；用于贯通 source_msg_id
+        src_id = max((int(t["id"]) for t in turns if t["role"] == "user"),
+                     default=max(int(t["id"]) for t in turns))
         try:
-            ids = self._extractor.extract(window)
+            # 兼容只实现 extract() 的旧抽取器/测试替身
+            fn = getattr(self._extractor, "extract_with_status", None)
+            if fn is not None:
+                status, ids = fn(window, source_msg_id=src_id)
+            else:
+                ids = self._extractor.extract(window)
+                from core.memory.extraction_engine import ExtractionStatus as _ES
+                status = (_ES.SUCCESS_WITH_CANDIDATES if ids
+                          else _ES.SUCCESS_NO_CANDIDATES)
         except Exception:  # noqa: BLE001 - 抽取失败绝不崩对话
             log.warning("记忆自动抽取失败（已忽略）")
-            ids = []
-        # 推进书签到本批最新消息 id（与是否产出候选无关，保证幂等）
+            from core.memory.extraction_engine import ExtractionStatus
+            status, ids = ExtractionStatus.FAILED_RETRYABLE, []
+
+        from core.memory.extraction_engine import ExtractionStatus as ES
+        ok = status in (ES.SUCCESS_WITH_CANDIDATES, ES.SUCCESS_NO_CANDIDATES)
+        # 书签只在成功时推进；失败留在原处等待重试（2026-11-30 审计 P0）
         try:
-            self._memory.save_state(
-                last_extract_msg_id=max(int(t["id"]) for t in turns)
-            )
+            if ok:
+                self._extract_fail_count = 0
+                self._memory.save_state(
+                    last_extract_msg_id=max(int(t["id"]) for t in turns))
+            else:
+                # persona_state 有字段白名单，失败计数放在实例上（进程内足够）
+                self._extract_fail_count += 1
+                if self._extract_fail_count >= 3:
+                    log.warning("记忆抽取连续失败 %d 次，跳过本批（死信）",
+                                self._extract_fail_count)
+                    self._extract_fail_count = 0
+                    self._memory.save_state(
+                        last_extract_msg_id=max(int(t["id"]) for t in turns))
         except Exception as e:  # noqa: BLE001
             log.warning("抽取书签更新失败（已忽略）：%s", e)
         return ids
@@ -277,6 +305,16 @@ class Agent:
                 self._on_retrieval(hits)
             except Exception as e:  # noqa: BLE001
                 log.warning("on_retrieval 回调异常：%s", e)
+
+        # 前缀冻结：动态内容只进入**本次请求**的最后一条 user 消息，
+        # 绝不写回历史（否则下一轮历史里就会带上过期的时间/记忆）。
+        if getattr(ctx, "user_prefix", ""):
+            window = list(window)
+            for i in range(len(window) - 1, -1, -1):
+                if window[i].get("role") == "user":
+                    window[i] = {"role": "user",
+                                 "content": ctx.user_prefix + window[i]["content"]}
+                    break
 
         full: str = ""
         for delta in self.llm.stream_chat(system_prompt, window):

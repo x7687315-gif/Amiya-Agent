@@ -45,6 +45,8 @@ class KnowledgeRetriever:
         vector_w: float = 0.7,
         keyword_w: float = 0.3,
         hybrid: bool = False,
+        reranker=None,
+        rerank_min: "float | None" = 0.3,
         rrf_k: int = 60,
         pool: int = 12,
         min_dense: float = 0.15,
@@ -57,6 +59,8 @@ class KnowledgeRetriever:
         self.rrf_k = rrf_k
         self.pool = pool
         self.min_dense = min_dense
+        self.reranker = reranker
+        self.rerank_min = rerank_min
         self._vectors: List[List[float]] = self._embed_all()
         # BM25 索引只在 hybrid 模式下构建（避免默认路径多做一份无用索引）
         self._bm25: Optional[BM25Index] = (
@@ -86,6 +90,14 @@ class KnowledgeRetriever:
         start = time.perf_counter()
 
         def done(hits, status, reason="") -> RetrievalOutcome:
+            if self.reranker is not None and hits:
+                kept, degraded = self.reranker.rerank(
+                    query, hits, top_k=top_k, min_score=self.rerank_min)
+                hits = kept
+                if degraded and status is RetrievalStatus.SUCCESS:
+                    status, reason = RetrievalStatus.DEGRADED, "rerank_unavailable"
+                if not hits and status is RetrievalStatus.SUCCESS:
+                    status, reason = RetrievalStatus.NO_RELEVANT_RESULTS, "rerank_filtered"
             return RetrievalOutcome(
                 hits=hits, status=status, reason=reason,
                 candidates=len(self.corpus.chunks),
@@ -210,9 +222,12 @@ class KnowledgeRetriever:
             return ""
         lines = ["【角色知识】"]
         for h in hits:
-            lines.append(f"- （{h.source} › {h.heading}）{h.text}")
+            lines.append(f"- [id={h.id}]（{h.source} › {h.heading}）{h.text}")
         lines.append(
-            "以上是知识库中与当前对话相关的资料（可能是角色设定，也可能是项目文档），"
-            "相关时自然运用，不要逐字复述，也不要声明你「在知识库里查到」。"
+            "以上是知识库中与当前对话相关的资料（可能是角色设定，也可能是项目文档）。"
+            "回答分三种情况：① 资料足够 → 正常回答，句末标 [id]；"
+            "② 资料只够一部分 → 先说明「据现有资料，部分内容不确定」，再回答已知部分并标 [id]；"
+            "③ 资料与问题无关 → 直接说「资料里没有」。任何情况下都不要推测。"
+            "不要逐字复述，也不要声明你「在知识库里查到」。"
         )
         return "\n".join(lines)

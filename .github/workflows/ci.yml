@@ -61,4 +61,11 @@ jobs:
             tests/test_retrieval_status.py \
             tests/test_protocol_guard.py \
             tests/test_research_session.py \
-            tests/test_migration_chain.py
+            tests/test_migration_chain.py \
+            tests/test_stage0_protocol.py \
+            tests/test_prefix_freeze.py \
+            tests/test_profiles.py \
+            tests/test_observability.py \
+            tests/test_rerank.py \
+            tests/test_grounding.py \
+            tests/test_capabilities_verification.py
