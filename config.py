@@ -65,6 +65,9 @@ class Settings:
     ui_layout: str  # 启动布局模式（P1 提交 5 起）：new=新外壳（默认，侧栏可隐藏）；legacy=旧三栏（回退）
     runtime_enabled: bool  # 2.x Hybrid 灰度总开关：False=普通聊天走快路径（默认，零行为变化）；True=模型提出工具调用时移交 Agent Runtime
     # ── Stage 1：三 Profile 分离（Chat / Agent / Research）──
+    enable_hybrid_rerank: bool  # Stage 3 混合召回 RRF（默认关）
+    enable_crag_requery: bool   # Stage 3 受控二次重查（默认关，最多 1 次）
+    enable_strict_truthfulness_guard: bool  # Stage 2 真实性护栏（默认关）
     prompt_prefix_freeze: bool  # Stage 1：静态前缀冻结（缓存命中前提）
     chat_model: str            # 陪伴路径：低延迟，thinking 必须关闭
     chat_thinking: str         # "disabled" / "default"
@@ -133,6 +136,9 @@ def load_settings() -> Settings:
         ui_layout=(os.getenv("UI_LAYOUT") or "new").strip(),
         ui_right_width=int(os.getenv("UI_RIGHT_WIDTH") or "300"),
         runtime_enabled=_env_bool("RUNTIME_ENABLED", False),
+        enable_hybrid_rerank=_env_bool("ENABLE_HYBRID_RERANK", False),
+        enable_crag_requery=_env_bool("ENABLE_CRAG_REQUERY", False),
+        enable_strict_truthfulness_guard=_env_bool("ENABLE_STRICT_TRUTHFULNESS_GUARD", False),
         prompt_prefix_freeze=_env_bool("PROMPT_PREFIX_FREEZE", True),
         chat_model=os.getenv("CHAT_MODEL") or os.getenv("DEEPSEEK_MODEL") or "deepseek-flash",
         chat_thinking=os.getenv("CHAT_THINKING", "disabled"),

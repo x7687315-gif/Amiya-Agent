@@ -136,6 +136,8 @@ class AgentRuntime:
         handoff_from: str | None = None,
         approver: Approver | None = None,
         cancel: threading.Event | None = None,
+        required_caps: "set[str] | None" = None,
+        strict_guard: bool = False,
     ) -> RunResult:
         """执行一个完整 Run：创建记录 → 多轮循环 → 终态落库 + 事件。"""
         run_id = self._repo.create_run(
@@ -155,8 +157,26 @@ class AgentRuntime:
             _EventedApprover(self._bus, self._repo, run_id, approver)
             if approver is not None else None
         )
+        # 第一道：执行前能力边界探针（确定性代码，不靠提示词）
+        if strict_guard and required_caps:
+            names = [str(t.get("function", {}).get("name", "")) for t in tools]
+            from core.capabilities import missing_domains
+            missing = missing_domains(required_caps, names)
+            if missing:
+                self._repo.add_step(
+                    run_id, 1, "capability_gate", "blocked",
+                    result_summary="missing=" + ",".join(missing))
+                self._repo.set_status(run_id, RunStatus.ABSTAINED_UNSUPPORTED)
+                return RunResult(
+                    run_id, RunStatus.ABSTAINED_UNSUPPORTED, "",
+                    "[运行时阻断] 未注册能力：" + ",".join(missing),
+                    0, "blocked")
+
         ledger = EvidenceLedger()
         seq = 1
+        successes = 0
+        fail_total = 0
+        last_sig = ""
         try:
             for step in range(1, self._max_steps + 1):
                 if self._is_cancelled(run_id):
@@ -186,12 +206,36 @@ class AgentRuntime:
                     step_id, "ok",
                     result_summary=f"finish={resp.finish_reason}; "
                                    f"tool_calls={len(resp.tool_calls)}",
+                    prompt_tokens=(resp.usage or {}).get("prompt_tokens"),
+                    prompt_cache_hit_tokens=(resp.usage or {}).get("prompt_cache_hit_tokens"),
+                    completion_tokens=(resp.usage or {}).get("completion_tokens"),
+                    latency_ms=resp.latency_ms,
+                    stop_reason=(resp.finish_reason or None),
                 )
                 seq += 1
 
                 # 无工具调用 → 最终回答
                 if not resp.tool_calls:
                     final = resp.content or ""
+                    if (strict_guard and successes == 0
+                            and (required_caps or trigger == "task")):
+                        from core.grounding import CLAIM_DONE
+                        if any(k in final for k in CLAIM_DONE):
+                            note = ("[系统核验拦截] 当前任务没有任何成功执行的工具观测记录"
+                                    "（success_steps=0），严禁宣称已完成；请如实说明未能执行的原因。")
+                            try:
+                                fix = self._llm.chat_with_tools(
+                                    ctx.system_prompt + "\n\n" + note, messages, tools=[])
+                                final = fix.content or final
+                                self._repo.add_step(run_id, seq + 1, "truthfulness_guard", "ok",
+                                                    result_summary="retry_after_guard")
+                            except Exception:  # noqa: BLE001
+                                pass
+                            if any(k in final for k in CLAIM_DONE):
+                                final = ("我没有完成这个操作：当前没有任何成功的工具执行记录，"
+                                         "无法确认结果。")
+                            self._repo.add_step(run_id, seq + 2, "truthfulness_guard", "blocked",
+                                                result_summary="false_completion_detected")
                     self._repo.add_step(run_id, seq, "final_answer", "ok",
                                         result_summary=final[:4000])
                     self._bus.emit(run_id, EventType.RESPONSE_COMPLETED,
@@ -227,15 +271,23 @@ class AgentRuntime:
                     _key = tc.name
                     if result.ok:
                         self._fail_streak[_key] = 0
+                        successes += 1
                     else:
+                        fail_total += 1
+                        last_sig = f"{_key}:{getattr(result, 'error_code', '') or 'error'}"
                         self._fail_streak[_key] = self._fail_streak.get(_key, 0) + 1
-                    if self._fail_streak[_key] >= 2:
+                    if (strict_guard and (self._fail_streak[_key] >= 2 or fail_total >= 3)) or \
+                            (not strict_guard and self._fail_streak[_key] >= 2):
                         self._repo.finish_step(
                             tool_step, "failed", error_code="circuit_open")
                         self._bus.emit(run_id, EventType.RUN_FAILED,
                                        {"error": "circuit_open", "tool": _key})
-                        return self._finish(run_id, RunStatus.ABSTAINED, "",
-                                            f"{_key} 连续失败，熔断", seq)
+                        summary = (f"连续失败：{last_sig}；累计失败 {fail_total} 次。"
+                                   if strict_guard else f"{_key} 连续失败，熔断")
+                        status = (RunStatus.ABSTAINED_BLOCKED if strict_guard
+                                  else RunStatus.ABSTAINED)
+                        return self._finish(run_id, status, "", summary, seq)
+
                     self._repo.finish_step(
                         tool_step, "ok" if result.ok else "failed",
                         result_summary=result.content, error_code=result.error_code,

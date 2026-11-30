@@ -63,6 +63,9 @@ jobs:
             tests/test_research_session.py \
             tests/test_migration_chain.py \
             tests/test_stage0_protocol.py \
+            tests/test_runtime_truthfulness.py \
+            tests/test_autonomous_governance.py \
+            tests/test_retrieval_grounding.py \
             tests/test_prefix_freeze.py \
             tests/test_profiles.py \
             tests/test_observability.py \

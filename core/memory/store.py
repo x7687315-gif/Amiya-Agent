@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 MEMORY_TYPES = ("fact", "preference", "event", "goal", "relationship")
 CANDIDATE_STATUSES = ("pending", "confirmed", "rejected")
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 8
 
 # persona_state 允许被 save_state 改写的字段（防止任意键写入）
 _STATE_FIELDS = {
@@ -223,6 +223,29 @@ CREATE INDEX IF NOT EXISTS idx_research_session_status
   ON research_session(status, updated_at);
 """
 
+# v7：LLM 调用的可观测字段（Stage 1 任务）。cache_hit 缺失时必须存 NULL，
+# 不能写 0——0 表示"确定没命中"，NULL 表示"服务端没返回"，语义不同。
+_SCHEMA_V7 = """
+ALTER TABLE agent_run_step ADD COLUMN prompt_tokens INTEGER;
+ALTER TABLE agent_run_step ADD COLUMN prompt_cache_hit_tokens INTEGER;
+ALTER TABLE agent_run_step ADD COLUMN completion_tokens INTEGER;
+ALTER TABLE agent_run_step ADD COLUMN latency_ms REAL;
+ALTER TABLE agent_run_step ADD COLUMN stop_reason TEXT;
+"""
+
+# v8：Tier2 演化候选（pending 不进检索，人工批准后才写正式记忆）
+_SCHEMA_V8 = """
+CREATE TABLE IF NOT EXISTS evolution_proposals (
+  proposal_id       TEXT PRIMARY KEY,
+  proposal_type     TEXT NOT NULL,
+  content           TEXT NOT NULL,
+  evidence_turn_ids TEXT,
+  status            TEXT NOT NULL DEFAULT 'pending',
+  created_at        TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evo_status ON evolution_proposals(status, created_at);
+"""
+
 # 版本链：按序执行所有「库版本 < 目标版本」的脚本。
 # 已装机的 v1 库再次打开时只会跑 v2/v3，不会重放 v1。
 # 注意 v3 用的是 ALTER（非幂等），因此绝不能把这两列补进 _SCHEMA_V1——
@@ -234,6 +257,8 @@ _MIGRATIONS: Tuple[Tuple[int, str], ...] = (
     (4, _SCHEMA_V4),
     (5, _SCHEMA_V5),
     (6, _SCHEMA_V6),
+    (7, _SCHEMA_V7),
+    (8, _SCHEMA_V8),
 )
 
 # PRAGMA 不支持参数绑定；为满足「SQL 必须为字面量」的安全约束，
@@ -246,6 +271,8 @@ _VERSION_PRAGMAS: dict = {
     4: "PRAGMA user_version=4",
     5: "PRAGMA user_version=5",
     6: "PRAGMA user_version=6",
+    7: "PRAGMA user_version=7",
+    8: "PRAGMA user_version=8",
 }
 
 
