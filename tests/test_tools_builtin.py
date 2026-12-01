@@ -11,9 +11,9 @@ from core.tools.builtin import CalculatorTool, TaskDeleteTool, TaskTool, TimeToo
 
 # ---------- schema v4 迁移 ----------
 
-def test_schema_version_is_6():
-    # v4 = 行动系统三表；v5 = 到期提醒水位（notified_at）；v6 = 研究会话表
-    assert SCHEMA_VERSION == 6
+def test_schema_version_is_8():
+    # v4 行动三表；v5 提醒水位；v6 研究会话；v7 LLM 可观测字段；v8 演化候选
+    assert SCHEMA_VERSION == 8
 
 
 def test_fresh_db_has_v4_tables(tmp_path):
