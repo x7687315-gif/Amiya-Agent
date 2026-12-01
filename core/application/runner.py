@@ -34,10 +34,12 @@ class TaskRunner:
         agent: Agent,
         stack: RuntimeStack,
         approver: Optional[Approver] = None,
+        strict_guard: bool = False,
     ) -> None:
         self._agent = agent
         self._stack = stack
         self._approver = approver
+        self._strict_guard = strict_guard
         self._lock = threading.RLock()
         self._cancel: Optional[threading.Event] = None
         self._running = False
@@ -71,14 +73,20 @@ class TaskRunner:
         并发调用直接返回一个 FAILED 结果而不是阻塞——UI 侧本来就有 busy 态，
         这里只是不让第二个调用把第一个的取消 Event 覆盖掉。
         """
-        # L1 静态门控：有契约就先判能力，缺能力直接 blocked，绝不进工具循环
+        # L1 静态门控：有契约按契约；无契约时由 Router 从文本推断（Q21）
+        if contract is None and self._strict_guard:
+            from core.application.router import infer_capabilities
+            inferred = infer_capabilities(user_text)
+            if inferred:
+                from core.capabilities import TaskContract
+                contract = TaskContract(user_text, tuple(inferred))
         if contract is not None:
             from core.capabilities import build_registry, gate
             names = [s.get("function", {}).get("name", "")
                      for s in self._stack.registry.schemas()]
             ok, missing = gate(contract, build_registry(names))
             if not ok:
-                return RunResult("", RunStatus.FAILED, "",
+                return RunResult("", RunStatus.ABSTAINED_UNSUPPORTED, "",
                                  "缺少能力：" + ",".join(missing),
                                  verification="blocked")
 
@@ -104,6 +112,8 @@ class TaskRunner:
                 trigger=trigger,
                 approver=self._approver,
                 cancel=cancel,
+                required_caps=set(contract.required) if contract is not None else None,
+                strict_guard=self._strict_guard,
             )
             with self._lock:
                 self._current_run_id = result.run_id

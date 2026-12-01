@@ -55,6 +55,9 @@ class Agent:
         *,
         extractor: "Optional[ExtractionEngine]" = None,
         prefix_freeze: bool = False,
+        output_guard=None,
+        evidence_cards: bool = False,
+        crag_requery: bool = False,
         extract_auto: bool = False,
         default_extract_window: int = 10,
         manual_extract_window: int = 20,
@@ -107,10 +110,13 @@ class Agent:
             memory=memory, memory_top_k=memory_top_k,
             knowledge=knowledge, knowledge_top_k=knowledge_top_k,
             freeze_prefix=prefix_freeze,
+            evidence_cards=evidence_cards,
         )
         # 记忆抽取（Step 2.7 M2.1）：可选依赖，默认不触发
         self._extractor = extractor
         self._extract_fail_count = 0
+        self._output_guard = output_guard
+        self._crag_requery = crag_requery
         self._extract_auto = extract_auto
         self._default_extract_window = default_extract_window
         self._manual_extract_window = manual_extract_window
@@ -317,7 +323,13 @@ class Agent:
                     break
 
         full: str = ""
-        for delta in self.llm.stream_chat(system_prompt, window):
+        if self._output_guard is not None:
+            # Tier0：开启时先收全文再过闸，避免"禁词已经吐出去再撤回"
+            full = "".join(self.llm.stream_chat(system_prompt, window))
+            full, _hit = self._output_guard.apply(full)
+            yield full
+        for delta in ([] if self._output_guard is not None
+                      else self.llm.stream_chat(system_prompt, window)):
             full += delta
             yield delta
             if self._stop_requested:
@@ -429,6 +441,22 @@ class Agent:
         catalog = self._skills.catalog_block() if self._skills is not None else ""
         ctx = self._context_assembler.assemble(
             user_text, on_phase=self._on_phase, skills_block=catalog)
+        # CRAG（仅非流式任务路径）：首轮证据不足时，确定性改写查询并重查一次
+        if self._crag_requery:
+            from core.crag import rewrite_query, should_requery
+            statuses = list((ctx.metadata.get("retrieval") or {}).values())
+            if should_requery(statuses):
+                new_q = rewrite_query(user_text)
+                if new_q:
+                    retry = self._context_assembler.assemble(
+                        new_q, on_phase=self._on_phase, skills_block=catalog)
+                    retry = replace(retry, messages=list(window))
+                    retry.metadata["crag_requeried"] = True
+                    retry.metadata["crag_query"] = new_q
+                    log.info("CRAG 重查：%r → %r", user_text, new_q)
+                    return retry
+            ctx.metadata["crag_requeried"] = False
+
         if self._on_retrieval is not None and ctx.hits:
             try:
                 self._on_retrieval(ctx.hits)

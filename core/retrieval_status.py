@@ -22,6 +22,7 @@ from typing import Any, List, Optional
 class RetrievalStatus(str, Enum):
     SUCCESS = "success"
     NO_RELEVANT_RESULTS = "no_relevant_results"
+    LOW_CONFIDENCE = "low_confidence"  # 有候选但 Top-1 分数低于阈值
     DEGRADED = "degraded"
     FAILED = "failed"
 

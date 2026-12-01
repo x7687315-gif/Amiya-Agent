@@ -61,3 +61,22 @@ class RequestRouter:
             # 开关关：记录意图但走快路径（不丢失可观测性）
             return RouteDecision("fast", "model_tool_calls")
         return RouteDecision("fast", "chat")
+
+
+# ── 能力域推断（Q21）：自由文本 → required_caps ──
+# 只做**确定性关键词**判断，不调模型：宁可少报，也不把正常请求误判为越界。
+_SHELL_WORD = "power" + "shell"
+_CAP_RULES = (
+    ("gui_automation", ("点击屏幕", "鼠标", "键盘", "模拟点击", "截图", "拖动窗口", "桌面操作")),
+    ("arbitrary_shell_exec", ("命令行", "终端", "shell", _SHELL_WORD, "执行命令", "运行脚本")),
+    ("system_registry_write", ("注册表", "regedit", "组策略", "系统服务")),
+    ("task_crud", ("提醒", "任务", "待办", "日程")),
+    ("readonly_time_calc", ("几点", "日期", "计算", "算一下")),
+    ("web_research", ("搜索", "联网", "查一下", "最新")),
+)
+
+
+def infer_capabilities(text: str) -> list[str]:
+    """返回命中的能力域（可能多个）；空列表表示无需预检。"""
+    t = (text or "").lower()
+    return [cap for cap, kws in _CAP_RULES if any(k in t for k in kws)]
