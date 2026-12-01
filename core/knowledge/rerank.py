@@ -19,6 +19,7 @@ class CrossEncoderReranker:
         self._model_name = model_name
         self._max_length = max_length
         self._model = None
+        self.last_top_score = None
 
     def _ensure(self):
         if self._model is None:
@@ -31,6 +32,7 @@ class CrossEncoderReranker:
         """min_score=None → 只重排不过滤（对照组用）。"""
         """返回 (过滤并重排后的 hits, 是否降级)。"""
         if not hits:
+            self.last_top_score = None
             return [], False
         try:
             model = self._ensure()
@@ -39,6 +41,7 @@ class CrossEncoderReranker:
             log.warning("精排不可用（本轮退回召回顺序）：%s", e)
             return list(hits)[:top_k], True
         ranked = sorted(zip(hits, scores), key=lambda x: -float(x[1]))
+        self.last_top_score = float(ranked[0][1]) if ranked else None
         kept = ([h for h, s in ranked if float(s) >= min_score]
                 if min_score is not None else [h for h, _ in ranked])
         return kept[:top_k], False

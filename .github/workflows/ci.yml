@@ -64,6 +64,8 @@ jobs:
             tests/test_migration_chain.py \
             tests/test_stage0_protocol.py \
             tests/test_runtime_truthfulness.py \
+            tests/test_crag_wiring.py \
+            tests/test_wiring_stage34.py \
             tests/test_autonomous_governance.py \
             tests/test_retrieval_grounding.py \
             tests/test_prefix_freeze.py \

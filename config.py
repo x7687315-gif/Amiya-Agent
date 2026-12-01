@@ -65,6 +65,14 @@ class Settings:
     ui_layout: str  # 启动布局模式（P1 提交 5 起）：new=新外壳（默认，侧栏可隐藏）；legacy=旧三栏（回退）
     runtime_enabled: bool  # 2.x Hybrid 灰度总开关：False=普通聊天走快路径（默认，零行为变化）；True=模型提出工具调用时移交 Agent Runtime
     # ── Stage 1：三 Profile 分离（Chat / Agent / Research）──
+    enable_static_prefix_cache: bool  # Stage 5 静态前缀（默认关）
+    chat_reasoning_effort: str
+    agent_plan_reasoning_effort: str
+    agent_summary_reasoning_effort: str
+    agent_max_steps: int
+    agent_max_timeout_seconds: int
+    agent_max_total_tokens: int
+    rerank_low_confidence_threshold: float  # 精排 Top-1 低于此值 → low_confidence
     enable_hybrid_rerank: bool  # Stage 3 混合召回 RRF（默认关）
     enable_crag_requery: bool   # Stage 3 受控二次重查（默认关，最多 1 次）
     enable_strict_truthfulness_guard: bool  # Stage 2 真实性护栏（默认关）
@@ -136,6 +144,15 @@ def load_settings() -> Settings:
         ui_layout=(os.getenv("UI_LAYOUT") or "new").strip(),
         ui_right_width=int(os.getenv("UI_RIGHT_WIDTH") or "300"),
         runtime_enabled=_env_bool("RUNTIME_ENABLED", False),
+        enable_static_prefix_cache=_env_bool("ENABLE_STATIC_PREFIX_CACHE", False),
+        chat_reasoning_effort=os.getenv("CHAT_MODEL_REASONING_EFFORT", "low"),
+        agent_plan_reasoning_effort=os.getenv("AGENT_PLAN_REASONING_EFFORT", "high"),
+        agent_summary_reasoning_effort=os.getenv("AGENT_SUMMARY_REASONING_EFFORT", "low"),
+        agent_max_steps=int(os.getenv("AGENT_MAX_STEPS", "8")),
+        agent_max_timeout_seconds=int(os.getenv("AGENT_MAX_TIMEOUT_SECONDS", "120")),
+        agent_max_total_tokens=int(os.getenv("AGENT_MAX_TOTAL_TOKENS", "60000")),
+        rerank_low_confidence_threshold=float(
+            os.getenv("RERANK_LOW_CONFIDENCE_THRESHOLD", "0.3")),
         enable_hybrid_rerank=_env_bool("ENABLE_HYBRID_RERANK", False),
         enable_crag_requery=_env_bool("ENABLE_CRAG_REQUERY", False),
         enable_strict_truthfulness_guard=_env_bool("ENABLE_STRICT_TRUTHFULNESS_GUARD", False),

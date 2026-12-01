@@ -47,6 +47,7 @@ class KnowledgeRetriever:
         hybrid: bool = False,
         reranker=None,
         rerank_min: "float | None" = 0.3,
+        low_conf_threshold: float = 0.3,
         rrf_k: int = 60,
         pool: int = 12,
         min_dense: float = 0.15,
@@ -61,6 +62,7 @@ class KnowledgeRetriever:
         self.min_dense = min_dense
         self.reranker = reranker
         self.rerank_min = rerank_min
+        self.low_conf_threshold = low_conf_threshold
         self._vectors: List[List[float]] = self._embed_all()
         # BM25 索引只在 hybrid 模式下构建（避免默认路径多做一份无用索引）
         self._bm25: Optional[BM25Index] = (
@@ -96,8 +98,13 @@ class KnowledgeRetriever:
                 hits = kept
                 if degraded and status is RetrievalStatus.SUCCESS:
                     status, reason = RetrievalStatus.DEGRADED, "rerank_unavailable"
-                if not hits and status is RetrievalStatus.SUCCESS:
+                elif status is RetrievalStatus.SUCCESS and not hits:
                     status, reason = RetrievalStatus.NO_RELEVANT_RESULTS, "rerank_filtered"
+                elif status is RetrievalStatus.SUCCESS:
+                    top = getattr(self.reranker, "last_top_score", None)
+                    # 分数低只降"置信度"，不覆盖更严重的 degraded/empty
+                    if top is not None and float(top) < self.low_conf_threshold:
+                        status, reason = RetrievalStatus.LOW_CONFIDENCE, "rerank_low_score"
             return RetrievalOutcome(
                 hits=hits, status=status, reason=reason,
                 candidates=len(self.corpus.chunks),

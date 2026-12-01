@@ -49,3 +49,22 @@ def decide(decision: GroundingDecision, allowed: Iterable[str], *,
         return GroundingDecision(decision.used_ids, decision.requery, "accept",
                                  "requery_exhausted")
     return decision
+
+
+# 触发重查的状态（empty 与 low_confidence；degraded 不重查——重查也救不了链路）
+REQUERY_STATUSES = ("no_relevant_results", "empty", "low_confidence")
+
+_FILLERS = ("帮我", "请", "麻烦", "一下", "呢", "吗", "能不能", "可以帮我", "我想问")
+
+
+def should_requery(statuses: Iterable[str]) -> bool:
+    return any(str(s) in REQUERY_STATUSES for s in statuses)
+
+
+def rewrite_query(text: str) -> str:
+    """确定性查询改写：去掉口语填充词，保留关键词。不调模型，零成本、可复现。"""
+    q = (text or "").strip()
+    for w in _FILLERS:
+        q = q.replace(w, "")
+    q = q.strip("，。！？、,.!? ")
+    return q if len(q) >= 2 and q != (text or "").strip() else ""

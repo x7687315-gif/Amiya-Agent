@@ -42,6 +42,10 @@ class Approver(Protocol):
 class PermissionManager:
     """权限判定器。L0/L1 直接放行；L2 走审批（fail-closed）；L3 永不放行。"""
 
+    def __init__(self, session_guard=None) -> None:
+        # Tier1：会话内只增不减的收紧守卫（可选）
+        self._session_guard = session_guard
+
     def check(
         self,
         spec: ToolSpec,
@@ -49,7 +53,8 @@ class PermissionManager:
         *,
         approver: Optional[Approver] = None,
     ) -> PermissionDecision:
-        level = spec.permission
+        level = (self._session_guard.effective_level(spec.name, spec.permission)
+                 if self._session_guard is not None else spec.permission)
         if level is PermissionLevel.L3:
             return PermissionDecision(False, ApprovalOutcome.REJECTED, "L3 权限首版禁用")
         if level in (PermissionLevel.L0, PermissionLevel.L1):

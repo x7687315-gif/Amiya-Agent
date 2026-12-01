@@ -62,6 +62,8 @@ class ContextAssembler:
         knowledge: "Optional[KnowledgeManager]" = None,
         knowledge_top_k: int = 4,
         freeze_prefix: bool = False,
+        static_prefix_cache: bool = False,
+        evidence_cards: bool = False,
     ) -> None:
         self._pb = prompt_builder
         self._pm = persona_manager
@@ -70,6 +72,8 @@ class ContextAssembler:
         self._knowledge = knowledge
         self._knowledge_top_k = knowledge_top_k
         self._freeze_prefix = freeze_prefix
+        self._static_cache = static_prefix_cache
+        self._evidence_cards = evidence_cards
 
     def assemble(
         self,
@@ -105,6 +109,7 @@ class ContextAssembler:
 
         # 知识块（原 :236-244）
         knowledge_block = ""
+        khits: list = []
         kn_outcome = None
         if self._knowledge is not None:
             try:
@@ -118,6 +123,20 @@ class ContextAssembler:
             if khits:
                 knowledge_block = self._knowledge.render_block(khits)
 
+        # 证据卡（Stage 3）：开关开启时替代原始记忆/知识块，编号可被模型引用
+        warn_block = ""
+        if self._evidence_cards:
+            from core.evidence import build_cards, needs_warning, render_block, warning_block
+            cards = build_cards(hits, khits)
+            if cards:
+                knowledge_block = (knowledge_block + "\n" if knowledge_block else "") + render_block(cards)
+                memory_block = ""       # 记忆已并入证据卡，避免重复注入
+            statuses = [str(getattr(getattr(o, "status", ""), "value",
+                                    getattr(o, "status", "")) or "")
+                        for o in (mem_outcome, kn_outcome) if o is not None]
+            if needs_warning(*[s for s in statuses if s]):
+                warn_block = warning_block(" / ".join([s for s in statuses if s]))
+
         # 情绪（原 :248）
         current_emotion = _emotion.detect_emotion(query)
 
@@ -126,7 +145,32 @@ class ContextAssembler:
         behavior_block = self._pm.behavior_block()
         emotion_block = _emotion.emotion_block(current_emotion)
         _now = now or datetime.now()
-        if self._freeze_prefix:
+        if self._static_cache:
+            # Stage 5 布局：system 只留身份/行为/技能/输出；关系与动态内容全进 turn_context
+            system_prompt = self._pb.build_system(
+                behavior_block=behavior_block,
+                skills_block=skills_block,
+                freeze_dynamic=True,
+            )
+            from core.evidence import needs_warning, warning_block
+            warn = ""
+            def _status_value(outcome) -> str:
+                # RetrievalOutcome 是对象，不是 dict；status 是枚举
+                raw = getattr(outcome, "status", "") if outcome is not None else ""
+                return str(getattr(raw, "value", raw) or "")
+
+            statuses = [v for v in (_status_value(mem_outcome), _status_value(kn_outcome)) if v]
+            if needs_warning(*statuses):
+                warn = warning_block(" / ".join([x for x in statuses if x]) or "empty")
+            user_prefix = "\n".join(filter(None, [
+                "[turn_context]",
+                relationship_block,
+                self._pb.build_dynamic_block(
+                    knowledge_block=knowledge_block, memory_block=memory_block,
+                    emotion_block=emotion_block, now=_now),
+                warn,
+            ])) + "\n"
+        elif self._freeze_prefix:
             # 静态段冻结：system 里不再出现时间/情绪/记忆/知识，
             # 保证连续两轮的 system 逐字节相同（缓存命中前提）。
             system_prompt = self._pb.build_system(
@@ -139,6 +183,8 @@ class ContextAssembler:
                 knowledge_block=knowledge_block, memory_block=memory_block,
                 emotion_block=emotion_block, now=_now)
         else:
+            if warn_block:
+                memory_block = (memory_block + "\n" if memory_block else "") + warn_block
             system_prompt = self._pb.build_system(
                 memory_block=memory_block,
                 knowledge_block=knowledge_block,
