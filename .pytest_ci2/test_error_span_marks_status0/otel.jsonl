@@ -1,1 +1,0 @@
-{"ts": "2026-12-01T05:26:38.460+00:00", "trace_id": "6faf8f8e23e84637", "span_id": "6faf8f8e23e84637", "name": "execute_tool", "kind": "internal", "status": "error", "duration_ms": 0.0, "attributes": {"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "boom", "gen_ai.tool.call.id": "c2", "gen_ai.tool.call.argument_names": "", "gen_ai.tool.call.arguments.length": 2}}
