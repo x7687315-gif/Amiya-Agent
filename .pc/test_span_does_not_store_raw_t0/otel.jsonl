@@ -1,0 +1,1 @@
+{"ts": "2026-12-08T05:02:37.881+00:00", "trace_id": "c9b791d3a0944aa7", "span_id": "c9b791d3a0944aa7", "name": "invoke_agent", "kind": "internal", "status": "ok", "duration_ms": 0.0, "attributes": {"gen_ai.operation.name": "chat", "gen_ai.input.length": 14, "gen_ai.input.sha256_8": "d4590d09"}}

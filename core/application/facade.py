@@ -43,6 +43,7 @@ def build_runtime_stack(
     store: SQLiteMemoryStore,
     task_repo: Optional[TaskRepository] = None,
     skills=None,
+    permissions=None,
 ) -> RuntimeStack:
     """构造行动系统全栈：注册表 → 工具 → 执行器 → RunRepository → Runtime。
 
@@ -59,7 +60,7 @@ def build_runtime_stack(
     registry.register(TaskDeleteTool(tasks))
     if skills:
         registry.register(SkillTool(skills))
-    executor = ToolExecutor(registry)
+    executor = ToolExecutor(registry, permissions=permissions)
     repo = RunRepository(store)
     bus = EventBus()
     runtime = AgentRuntime(llm=llm, executor=executor, repo=repo, bus=bus)

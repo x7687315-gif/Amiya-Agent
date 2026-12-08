@@ -157,6 +157,15 @@ class ExtractionStatus(str, Enum):
     FAILED_PERMANENT = "failed_permanent"
 
 
+_RULE_MARKERS = ("以后", "今后", "每次", "总是", "不要再", "一律")
+
+
+def _is_long_term_rule(item) -> bool:
+    """确定性判定：带"以后/每次/总是"等措辞的偏好，属于跨会话规则建议。"""
+    return (getattr(item, "type", "") in ("preference", "relationship")
+            and any(m in (item.content or "") for m in _RULE_MARKERS))
+
+
 class ExtractionEngine:
     """把"近 N 轮对话"变成候选记忆并送进闸门。
 
@@ -176,6 +185,8 @@ class ExtractionEngine:
         # 批2 可选增强：JSON Output（response_format）强制结构化输出。
         # 默认关=旧 chat() 路径逐字不变；开启需 llm 具备 chat_with_tools。
         self._json_mode = json_mode
+        # Tier2：长期行为准则只进候选暂存，绝不直接写正式记忆
+        self._proposal_gate = None
 
     def extract(
         self,
@@ -228,6 +239,15 @@ class ExtractionEngine:
             log.warning("记忆抽取 LLM 调用失败（本轮返回空候选）：%s", e)
             return ExtractionStatus.FAILED_RETRYABLE, []
         items = parse_json_array(raw, max_candidates=max_candidates)
+        if self._proposal_gate is not None and items:
+            rest = []
+            for it in items:
+                if _is_long_term_rule(it):
+                    self._proposal_gate.propose(
+                        "behavior_rule", it.content, ())
+                else:
+                    rest.append(it)
+            items = rest
         if not items:
             return ExtractionStatus.SUCCESS_NO_CANDIDATES, []
         if source_msg_id:

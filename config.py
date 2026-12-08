@@ -65,6 +65,9 @@ class Settings:
     ui_layout: str  # 启动布局模式（P1 提交 5 起）：new=新外壳（默认，侧栏可隐藏）；legacy=旧三栏（回退）
     runtime_enabled: bool  # 2.x Hybrid 灰度总开关：False=普通聊天走快路径（默认，零行为变化）；True=模型提出工具调用时移交 Agent Runtime
     # ── Stage 1：三 Profile 分离（Chat / Agent / Research）──
+    enable_output_guard: bool       # Tier0 输出护栏（默认关）
+    enable_monotonic_guard: bool    # Tier1 会话单调收紧（默认关）
+    enable_evolution_proposals: bool  # Tier2 长期规则进候选（默认关）
     enable_static_prefix_cache: bool  # Stage 5 静态前缀（默认关）
     chat_reasoning_effort: str
     agent_plan_reasoning_effort: str
@@ -144,6 +147,9 @@ def load_settings() -> Settings:
         ui_layout=(os.getenv("UI_LAYOUT") or "new").strip(),
         ui_right_width=int(os.getenv("UI_RIGHT_WIDTH") or "300"),
         runtime_enabled=_env_bool("RUNTIME_ENABLED", False),
+        enable_output_guard=_env_bool("ENABLE_OUTPUT_GUARD", False),
+        enable_monotonic_guard=_env_bool("ENABLE_MONOTONIC_GUARD", False),
+        enable_evolution_proposals=_env_bool("ENABLE_EVOLUTION_PROPOSALS", False),
         enable_static_prefix_cache=_env_bool("ENABLE_STATIC_PREFIX_CACHE", False),
         chat_reasoning_effort=os.getenv("CHAT_MODEL_REASONING_EFFORT", "low"),
         agent_plan_reasoning_effort=os.getenv("AGENT_PLAN_REASONING_EFFORT", "high"),

@@ -409,7 +409,7 @@ R@10 +4.2pp，但排序略降；在 24 条查询、152 块语料上属噪声范�
 
 ## 11. 数据与迁移
 
-单文件 SQLite（WAL），schema 当前 **v6**：
+单文件 SQLite（WAL），schema 当前 **v8**：
 
 | 版本 | 内容 |
 |---|---|
@@ -419,12 +419,14 @@ R@10 +4.2pp，但排序略降；在 24 条查询、152 块语料上属噪声范�
 | v4 | agent_run / agent_run_step / assistant_task |
 | v5 | `assistant_task.notified_at`（提醒至多一次） |
 | v6 | research_session（研究会话协议状态） |
+| v7 | LLM 可观测字段（tokens / cache_hit / latency / stop_reason） |
+| v8 | evolution_proposals（演化候选，pending 不入检索） |
 
 迁移策略：
 
 - **逐版本推进**，每步单独提交并写 `user_version`——中途失败不会停在"表建了一半但版本已最新"。
 - **升级前备份**（仅当库里已有表；空库不产生垃圾备份——这是测试发现的）。
-- `tests/test_migration_chain.py` 用**真实 v1 库**验证 v1 → v6：数据行数、关键字段、
+- `tests/test_migration_chain.py` 用**真实 v1 库**验证 v1 → v8：数据行数、关键字段、
   每一版新增的表与列都检查。
 
 ---
@@ -527,6 +529,21 @@ tests/                    # 55 个测试文件
 ## 16. 技术债与路线图
 
 明确写出来，不藏。
+
+### 16.0 能力矩阵（后端镜像，2026-12-08）
+
+| 能力 | 状态 | 开关 |
+|---|---|---|
+| 检索四态 / 研究会话 / 前缀冻结 / 记忆闸门 | 主链路生效 | 前缀冻结默认开 |
+| 三 Profile 模型分离 | 主链路生效 | — |
+| 真实性护栏（预检/熔断/六态） | 已实现，默认关 | `ENABLE_STRICT_TRUTHFULNESS_GUARD` |
+| 证据卡 / 状态警示 | 已实现，默认关 | 构造参数 `evidence_cards` |
+| CRAG 单次重查 | 已实现，默认关 | `ENABLE_CRAG_REQUERY` |
+| 精排（只重排 + low_confidence） | 已实现，默认关 | `KNOWLEDGE_RERANK`（dev 负结果） |
+| Tier0 / Tier1 / Tier2 治理 | 已实现，默认关 | `ENABLE_OUTPUT_GUARD` 等 |
+| UI 三态 / 语音 / 情绪引擎 | **延后** | — |
+
+> 本仓库仅为后端 mirror，界面仍是早期版本；能力存在 ≠ 产品可见。
 
 ### 16.1 未完成的界面（本阶段已知技术债）
 

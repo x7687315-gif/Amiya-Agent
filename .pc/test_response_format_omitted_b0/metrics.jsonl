@@ -1,0 +1,1 @@
+{"ts": "2026-12-08T13:02:32", "caller": "chat_with_tools", "model": "deepseek-flash", "finish_reason": "stop", "latency_ms": 3, "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "reasoning_tokens": null, "cache_hit_tokens": null}

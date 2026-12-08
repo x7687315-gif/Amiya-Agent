@@ -1,4 +1,4 @@
-# assistant-agent 开发路线与进度
+# amiya-agent 开发路线与进度
 
 > 长期陪伴型 AI Agent（助手） · 本地优先 · 不跑本地 LLM
 > 维护视角：架构冻结文档 + 实际落地进度 + 未来实现方案
@@ -54,7 +54,7 @@
 ### Knowledge RAG 三柱隔离（架构新增，尚未提交）
 
 - `core/knowledge/`：`loader.py`（按标题切块 `KnowledgeChunk`）、`retriever.py`（`KnowledgeHit` + 向量/关键词混合检索 + `render_block` 定界渲染）、`manager.py`（`KnowledgeManager` + `build_knowledge_manager` 工厂，加载失败优雅降级）。
-- `knowledge/` 4 个 starter 语料：`assistant_persona.md` / `assistant_world.md` / `relationship_rules.md` / `speaking_style.md`。
+- `knowledge/` 4 个 starter 语料：`amiya_persona.md` / `amiya_world.md` / `relationship_rules.md` / `speaking_style.md`。
 - `PromptBuilder.build_system` 扩展为 `build_system(memory_block, *, knowledge_block, emotion_block)` 三柱定界拼装。
 - `Agent` 新增 `knowledge` 参数，每轮用用户原话检索知识并作为独立块注入（与记忆并列、不混）。
 - `config.py` + `.env.example` 增加 `KNOWLEDGE_DIR` / `KNOWLEDGE_TOP_K`；`ui/app.py` 按配置构建并传入（失败不致命）。
@@ -73,6 +73,18 @@
 > 说明：原冻结文档中 "2.5 Prompt 注入" 已在 2.4 中一并落地（Agent 真实检索后调用 `build_system(memory_block)`），故 2.5 不再单列。
 
 ---
+
+## 2.5 2026-12 阶段进展（已完成）
+
+| 阶段 | 内容 | 状态 | 数据锚点 |
+|---|---|---|---|
+| Stage 0 | 可观测基线 + 协议纠偏 + 评测集 | ✅ | v1→v8 迁移测试；24 条成对基线 |
+| Stage 1 | 双模式隔离 + 前缀冻结 + 能力门控 | ✅ | 纯对话缓存命中 82.5% |
+| Stage 2 | 检索证据化 + 拒答三态 | 🟡 模块完成 | dev 误拒 0.267→0.167 |
+| Stage 3 | Runtime 三道护栏 + 三层治理 | 🟡 模块完成 | 单测 11 条 |
+| Stage 4 | 真实探针 + holdout 首轮 | ✅ | R@5 0.615；拒答 7/7；虚假完成 0 |
+
+> 未完成：tools 冻结（缓存 77.2%）、配对评测器修正、Pass^k、UI/语音/情绪引擎。
 
 ## 3. 未来要做的内容
 
