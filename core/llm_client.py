@@ -10,7 +10,8 @@ HTTP 错误（鉴权/限流等业务性失败）不重试，直接抛给上层�
 
 2.x Phase 1 批1 新增（docs/2x/LLM_INTEGRATION.md）：
 - ToolCall / LLMResponse / LLMError 数据结构与两层错误模型
-- chat_with_tools：非流式 Function Calling（旧 stream_chat/chat 逐字保留）
+- chat_with_tools：非流式 Function Calling（旧 stream_chat 逐字保留；chat 自 Stage C
+  起也走同一条请求层 _post_chat：同样的错误分类、重试、脱敏与埋点）
 - cancel Event 贯穿请求与退避；usage 追加 logs/metrics.jsonl；日志脱敏
 """
 from __future__ import annotations
@@ -26,6 +27,7 @@ from typing import Dict, Iterator, List, Optional, Protocol, runtime_checkable
 
 import requests
 
+from core.observability import llm_span, llm_usage
 from core.protocol_guard import validate_messages
 
 logger = logging.getLogger(__name__)
@@ -170,6 +172,17 @@ def _classify_status(status: int) -> str:
     return "protocol"  # 400/404/413 等请求侧问题
 
 
+def _redact(text: "str | None", secret: "str | None") -> str:
+    """抹掉文本里可能被回显的凭据（服务端错误体有时会把请求里的 Key 原样带回）。
+
+    所有会进异常文本的响应内容都必须经过这里——调用方会把异常文本原样写进
+    warning 日志。secret 为空时必须原样返回：``"abc".replace("", "***")`` 会在
+    每个字符之间插入占位符，把报错信息搅乱。
+    """
+    text = text or ""
+    return text.replace(secret, "***") if secret else text
+
+
 def _record_usage(caller: str, resp: LLMResponse, latency_ms: int) -> None:
     """usage 追加 metrics.jsonl（TurnPipeline 门槛的一部分）。失败绝不影响对话。"""
     try:
@@ -227,6 +240,7 @@ class DeepSeekLLMClient:
         max_tokens: int = 1024,
         timeout: int = 30,
         thinking: "Optional[dict]" = None,
+        reasoning_effort: "Optional[str]" = None,
     ) -> None:
         self.api_key = api_key
         self.url = base_url.rstrip("/") + "/chat/completions"
@@ -237,6 +251,7 @@ class DeepSeekLLMClient:
         # 实例级思考模式默认（2.x 模型迁移）：None=不发送该字段（服务端默认）；
         # {"type":"disabled"}=关思考（陪聊低延迟）；chat_with_tools 显式参数可覆盖。
         self.thinking = thinking
+        self.reasoning_effort = reasoning_effort
 
     def stream_chat(self, system: str, history: List[Dict[str, str]]) -> Iterator[str]:
         for attempt in range(_MAX_RETRIES + 1):
@@ -263,6 +278,8 @@ class DeepSeekLLMClient:
         }
         if self.thinking is not None:
             payload["thinking"] = self.thinking
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
@@ -271,7 +288,7 @@ class DeepSeekLLMClient:
             self.url, json=payload, headers=headers, stream=True, timeout=self.timeout
         ) as resp:
             if resp.status_code != 200:
-                body = resp.text[:500]
+                body = _redact(resp.text, self.api_key)[:500]
                 raise RuntimeError(f"DeepSeek 返回 {resp.status_code}: {body}")
             for raw in resp.iter_lines(decode_unicode=True):
                 if not raw:
@@ -300,14 +317,19 @@ class DeepSeekLLMClient:
         temperature: "float | None" = None,
         max_tokens: "int | None" = None,
     ) -> str:
-        """非流式单发：记忆抽取用（ExtractionEngine）。
+        """非流式单发：记忆抽取与主动问候用（ExtractionEngine、Agent 问候）。
 
-        与 stream_chat 共用同一端点（/chat/completions），仅 stream=False 一次性
-        取回完整回复，便于解析 JSON 候选数组。任何非 200 / 结构异常都抛 RuntimeError，
-        由上层（ExtractionEngine.extract）静默降级为 []——抽取失败绝不崩对话。
+        与 chat_with_tools 走**同一条请求层**（_post_chat）：错误分类、退避重试、
+        Key 脱敏、耗时计时只有一份实现。对外保留两点旧约定：
+        - 返回裸字符串（调用方直接解析 JSON，或当文本用）；
+        - 失败抛 RuntimeError——LLMError 是它的子类，调用方的 except 不必改——
+          由上层静默降级为 []：抽取失败绝不崩对话。
 
-        注意：本方法只服务于「结构化抽取」，不用于陪聊回复（回复走 stream_chat）。
-        连接类瞬时异常同样做退避重试（非流式幂等，无「已产出」约束）。
+        可观测（Stage C，N4）：过去这条路径既不记 metrics 也不记 span，抽取链路
+        还活着没有，在观测数据里完全查不到。现在每次调用记一条 usage 和一个 span。
+
+        注意：本方法只服务于「结构化抽取 / 非流式单发」，不用于陪聊回复（回复走
+        stream_chat）。重试语义同 chat_with_tools：可重试的失败退避 2 次。
         """
         messages = [{"role": "system", "content": system}] + list(history)
         payload = {
@@ -319,32 +341,24 @@ class DeepSeekLLMClient:
         }
         if self.thinking is not None:
             payload["thinking"] = self.thinking
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        for attempt in range(_MAX_RETRIES + 1):
-            try:
-                # with 确保 retry/解析异常路径也释放连接（抽取是低频调用，
-                # 但句柄滞留至 GC 的模式在长期运行下会堆积）
-                with requests.post(
-                    self.url, json=payload, headers=headers, timeout=self.timeout
-                ) as resp:
-                    if resp.status_code != 200:
-                        body = resp.text[:500]
-                        raise RuntimeError(f"DeepSeek 返回 {resp.status_code}: {body}")
-                    try:
-                        obj = resp.json()
-                    except ValueError:
-                        raise RuntimeError(f"DeepSeek 返回非 JSON 响应: {resp.text[:200]}")
-                    try:
-                        return obj["choices"][0]["message"]["content"] or ""
-                    except (KeyError, IndexError, TypeError) as exc:
-                        raise RuntimeError(f"DeepSeek 响应结构异常: {obj}") from exc
-            except _TRANSIENT:
-                if attempt == _MAX_RETRIES:
-                    raise
-                time.sleep(2 ** attempt)
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        # 只把「长度 + 哈希」交给 span，正文不出客户端（隐私红线同 agent_span）
+        _input_text = system + "".join(
+            str(m.get("content") or "") for m in history if isinstance(m, dict))
+        with llm_span("chat", model=self.model, text=_input_text) as _bag:
+            obj, latency_ms = self._post_chat(payload, caller="chat")
+            choice, msg = _extract_choice(obj, secret=self.api_key)
+            if "content" not in msg:
+                # 缺 content 不是「空回复」：必须当失败抛出，抽取书签才不会误推进
+                raise LLMError("DeepSeek 响应结构异常：message 缺少 content", "protocol")
+            llm_usage(_bag, model=self.model, usage=obj.get("usage"),
+                      finish_reason=choice.get("finish_reason") or "")
+        _record_usage("chat", LLMResponse(
+            content=msg["content"], finish_reason=choice.get("finish_reason") or "",
+            usage=obj.get("usage"), model=obj.get("model") or self.model,
+            latency_ms=latency_ms), latency_ms)
+        return msg["content"] or ""
 
     # ----- 2.x Phase 1 批1：非流式 Function Calling -----
 
@@ -384,11 +398,17 @@ class DeepSeekLLMClient:
         effective_thinking = self.thinking if thinking is None else thinking
         if effective_thinking is not None:
             payload["thinking"] = effective_thinking
+        # 分模式推理强度：未配置时不写该字段，保持既有请求字节不变
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        # 分模式推理强度：未配置时不写该字段，保持既有请求字节不变
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
         if response_format is not None:
             payload["response_format"] = response_format
 
         obj, latency_ms = self._post_chat(payload, caller="chat_with_tools", cancel=cancel)
-        choice, msg = _extract_choice(obj)
+        choice, msg = _extract_choice(obj, secret=self.api_key)
         result = LLMResponse(
             content=msg.get("content"),
             tool_calls=_parse_tool_calls(msg.get("tool_calls")),
@@ -437,9 +457,15 @@ class DeepSeekLLMClient:
         effective_thinking = self.thinking if thinking is None else thinking
         if effective_thinking is not None:
             payload["thinking"] = effective_thinking
+        # 分模式推理强度：未配置时不写该字段，保持既有请求字节不变
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
+        # 分模式推理强度：未配置时不写该字段，保持既有请求字节不变
+        if self.reasoning_effort:
+            payload["reasoning_effort"] = self.reasoning_effort
 
         obj, latency_ms = self._post_chat(payload, caller="server_tools", cancel=cancel)
-        choice, msg = _extract_choice(obj)
+        choice, msg = _extract_choice(obj, secret=self.api_key)
         result = LLMResponse(
             content=msg.get("content"),
             finish_reason=choice.get("finish_reason") or "",
@@ -504,8 +530,8 @@ class DeepSeekLLMClient:
                     self.url, json=payload, headers=headers, timeout=self.timeout
                 ) as resp:
                     if resp.status_code != 200:
-                        # 脱敏：body 截断 500 字符 + 防御性抹掉回显的 Key
-                        body = resp.text[:500].replace(self.api_key, "***")
+                        # 脱敏：先抹掉回显的 Key 再截断 500 字符（截断后再抹可能留下半截）
+                        body = _redact(resp.text, self.api_key)[:500]
                         kind = _classify_status(resp.status_code)
                         err = LLMError(f"DeepSeek 返回 {resp.status_code}: {body}",
                                        kind, resp.status_code)
@@ -530,7 +556,7 @@ class DeepSeekLLMClient:
                 # 官方 web_tools 文档：生成中途失败时 HTTP 仍是 200，
                 # body 为 {"error": {...}, "usage": {...}}（无 choices）——必须自己查。
                 if isinstance(obj, dict) and obj.get("error") and not obj.get("choices"):
-                    detail = str(obj["error"])[:300]
+                    detail = _redact(str(obj["error"]), self.api_key)[:300]
                     raise LLMError(f"DeepSeek 生成失败（200 错误体）：{detail}", "server")
                 return obj, int((time.monotonic() - started) * 1000)
             except requests.exceptions.Timeout as exc:
@@ -545,10 +571,19 @@ class DeepSeekLLMClient:
         raise last_exc  # 理论不可达（循环内必 return/raise）
 
 
-def _extract_choice(obj: dict) -> "tuple[dict, dict]":
-    """从响应体取出 (choice, message)，结构异常收敛为 LLMError(protocol)。"""
+def _extract_choice(obj: dict, *, secret: str = "") -> "tuple[dict, dict]":
+    """从响应体取出 (choice, message)，结构异常收敛为 LLMError(protocol)。
+
+    异常文本里只放响应的**前 200 个字符**，且先脱敏再截断：完整响应对象可能很大，
+    也可能带着不该进日志的内容（调用方会把异常文本原样写进 warning）。
+    message 不是对象时同样算结构异常——否则会在调用方漏出裸 AttributeError。
+    """
     try:
         choice = obj["choices"][0]
-        return choice, choice["message"]
+        message = choice["message"]
+        if not isinstance(message, dict):
+            raise TypeError("message 不是对象")
+        return choice, message
     except (KeyError, IndexError, TypeError) as exc:
-        raise LLMError(f"DeepSeek 响应结构异常: {str(obj)[:200]}", "protocol") from exc
+        raise LLMError(
+            f"DeepSeek 响应结构异常: {_redact(str(obj), secret)[:200]}", "protocol") from exc

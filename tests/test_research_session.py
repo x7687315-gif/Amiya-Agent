@@ -180,3 +180,74 @@ def test_blocked_when_auto_restart_disabled(repo):
     assert not second.ok
     assert second.session_state == STATE_BLOCKED
     assert len(llm.calls) == 1  # 没有发出第二次请求
+
+
+# ---------------------------------------------------------------- N22 回归
+
+class _PrefixAgent:
+    """带 user_prefix 的替身，模拟前缀冻结开启时的 AssembledContext。"""
+
+    def __init__(self, prefix: str):
+        self._prefix = prefix
+        self.finished = []
+
+    def begin_task(self, text):
+        return SimpleNamespace(
+            system_prompt="SYS",
+            messages=[{"role": "user", "content": self._prefix + text}],
+            user_prefix=self._prefix,
+            emotion="calm",
+        )
+
+    def finish_task(self, text, *, emotion=""):
+        self.finished.append(text)
+
+
+def test_continued_turn_includes_user_prefix(repo):
+    prefix = "【当前时间】2026-12-19\n【相关用户记忆】- 喜欢简洁\n"
+    llm = _LLM([
+        _resp("第一次回答", CALL_BLOCK),
+        _resp("第二次回答", []),
+    ])
+    runner = ResearchRunner(agent=_PrefixAgent(prefix), llm=llm, tools=[{"type": "x"}],
+                            sessions=repo)
+    first = runner.run("读一下这个页面")
+    second = runner.run("刚才那页说了什么")
+
+    assert first.ok and second.ok
+    assert second.session_state == STATE_CONTINUED
+    sent = llm.calls[1]
+    assert [m["role"] for m in sent] == ["user", "assistant", "user"]
+    assert sent[0]["content"] == "读一下这个页面"
+    assert sent[1]["server_tool_calls"][0]["calls"][0]["id"] == "call_1"
+    assert sent[2]["content"] == prefix + "刚才那页说了什么"
+
+
+def test_continued_turn_does_not_persist_prefix_into_session_history(repo):
+    prefix = "【当前时间】2026-12-19\n"
+    llm = _LLM([
+        _resp("第一次回答", CALL_BLOCK),
+        _resp("第二次回答", CALL_BLOCK),
+    ])
+    runner = ResearchRunner(agent=_PrefixAgent(prefix), llm=llm, tools=[{"type": "x"}],
+                            sessions=repo)
+    runner.run("第一问")
+    second = runner.run("第二问")
+
+    saved = repo.get(second.session_id)
+    assert saved is not None
+    assert saved.last_user_text() == "第二问"
+
+
+def test_continued_turn_without_prefix_keeps_plain_user_text(repo):
+    llm = _LLM([
+        _resp("第一次回答", CALL_BLOCK),
+        _resp("第二次回答", []),
+    ])
+    runner = ResearchRunner(agent=_PrefixAgent(""), llm=llm, tools=[{"type": "x"}],
+                            sessions=repo)
+    runner.run("第一问")
+    second = runner.run("第二问")
+
+    assert second.session_state == STATE_CONTINUED
+    assert llm.calls[1][2]["content"] == "第二问"

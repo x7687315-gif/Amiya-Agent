@@ -261,7 +261,9 @@ class ResearchRunner:
                 if prev_user:
                     history.append({"role": "user", "content": prev_user})
                 history.append(msg)
-                history.append({"role": "user", "content": user_text})
+                prefix = getattr(ctx, "user_prefix", "") or ""
+                current_user = prefix + user_text if prefix else user_text
+                history.append({"role": "user", "content": current_user})
                 return history, "continued", self._active_id
             log.info("研究会话不可延续（%s），本轮重新开始", reason)
             if not self._auto_restart:

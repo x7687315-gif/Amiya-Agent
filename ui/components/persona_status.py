@@ -44,21 +44,28 @@ class PersonaStatusPanel(ft.Container):
         self._auto_switch: Optional[ft.Switch] = None
         self._thumb_by_id: Dict[str, ft.Container] = {}
         self._state_key = DEFAULT_EMOTION
-        self._trust = 70  # 占位信赖度（Phase 2 接 PersonaRuntime）
+        # Stage E1（H4）：清零占位假数据，未接入真实值前显式留空，绝不展示虚构数字/记忆
+        self._trust: Optional[int] = None
         self._companionship_minutes = 0
-        self._recent: List[str] = [
-            "用户完成了助手架构设计",
-            "正在调整作息",
-            "计划香港旅行",
-        ]  # 占位最近记忆（Phase 2 接 Memory 层）
+        self._recent: List[str] = []
+        self._activity_level = "idle"
+        self._activity_dot = ft.Container(width=7, height=7, border_radius=r.FULL, bgcolor=c.STATE_CALM)
+        self._activity_label = ft.Text(
+            "空闲",
+            color=c.TEXT_SECONDARY,
+            size=t.TINY,
+            overflow=ft.TextOverflow.ELLIPSIS,
+            max_lines=1,
+            expand=True,
+        )
 
         self._state_emoji = ft.Text("", size=22)
         self._state_label = ft.Text("", color=c.TEXT_PRIMARY, size=t.CAPTION, weight=ft.FontWeight.W_500)
         self._state_dot = ft.Container(width=8, height=8, border_radius=r.FULL, bgcolor=c.STATE_CALM)
         self._trust_bar = ft.ProgressBar(
-            value=self._trust / 100, color=c.TRUST_HIGH, bgcolor=c.TRUST_LOW, height=8
+            value=0.0, color=c.TRUST_HIGH, bgcolor=c.TRUST_LOW, height=8
         )
-        self._trust_label = ft.Text(f"{self._trust}%", color=c.TEXT_SECONDARY, size=t.TINY)
+        self._trust_label = ft.Text("—", color=c.TEXT_SECONDARY, size=t.TINY)
         self._companionship_label = ft.Text(
             "已经陪伴 0 分钟", color=c.TEXT_SECONDARY, size=t.CAPTION
         )
@@ -107,8 +114,21 @@ class PersonaStatusPanel(ft.Container):
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
 
+        activity_strip = ft.Container(
+            content=ft.Row(
+                [self._activity_dot, self._activity_label],
+                spacing=sp.SM,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            bgcolor=c.SURFACE,
+            border=ft.Border.all(width=1, color=c.BORDER),
+            border_radius=r.SM,
+            padding=ft.Padding.only(left=sp.SM, right=sp.SM, top=6, bottom=6),
+        )
+
         column_items = [
             identity,
+            activity_strip,
             self._section_state(),
             self._section_trust(),
             self._section_companionship(),
@@ -195,6 +215,11 @@ class PersonaStatusPanel(ft.Container):
         )
 
     def _render_recent(self) -> None:
+        if not self._recent:
+            self._recent_col.controls = [
+                ft.Text("暂无最近记忆", color=c.TEXT_MUTED, size=t.TINY)
+            ]
+            return
         self._recent_col.controls = [
             ft.Row(
                 [
@@ -363,3 +388,22 @@ class PersonaStatusPanel(ft.Container):
         self._recent = list(items)
         self._render_recent()
         self._safe_update(self._recent_col)
+
+    def set_activity(self, label: str, *, level: str = "idle") -> None:
+        """更新左栏活态工作指示条（供运行态 / EventBus / 检索降级微标接入）。
+
+        level: idle / active / degraded / error
+        """
+        color_map = {
+            "idle": c.STATE_CALM,
+            "active": c.STATE_THINKING,
+            "degraded": c.STATE_WORRIED,
+            "error": c.ERROR,
+        }
+        text = (label or "空闲").strip() or "空闲"
+        self._activity_level = level if level in color_map else "idle"
+        self._activity_dot.bgcolor = color_map[self._activity_level]
+        self._activity_label.value = text
+        self._activity_label.tooltip = text
+        self._safe_update(self._activity_dot)
+        self._safe_update(self._activity_label)

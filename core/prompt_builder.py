@@ -84,7 +84,8 @@ class PromptBuilder:
 
         # 1. 身份锚定（最硬的一条，防止角色漂移）
         parts.append(
-            f"你是{p.name}（{p.title}）。"
+            f"你是{p.name}（{p.title}），种族是"
+            f"{p.identity.get('species', '卡特斯（Cautus，兔族）')}。"
             "请完全以她的视角、身份与口吻回应，不要跳出角色，"
             "不要声明自己是 AI、助手或语言模型。"
         )
@@ -199,4 +200,22 @@ class PromptBuilder:
         if isinstance(thinking, list):
             lines.append("思维方式：")
             lines += [f"- {t}" for t in thinking]
+        # 以下四段均为**静态常量**（不随轮次变化），用于固化真实性纪律与知识论边界
+        for key, label in (("epistemic_boundaries", "知识论边界："),
+                           ("truthfulness_and_abstention", "真实性纪律："),
+                           ("anti_ooc_guardrails", "行为红线：")):
+            block = idn.get(key)
+            if isinstance(block, list) and block:
+                lines.append(label)
+                lines += [f"- {x}" for x in block]
+        mode = idn.get("mode_adaptation")
+        if isinstance(mode, dict):
+            chat = mode.get("companion_chat_mode")
+            agent = mode.get("agent_execution_mode")
+            if isinstance(chat, list) and chat:
+                lines.append("陪伴对话模式：")
+                lines += [f"- {x}" for x in chat]
+            if isinstance(agent, list) and agent:
+                lines.append("任务执行模式：")
+                lines += [f"- {x}" for x in agent]
         return "【助手的视角与价值观】\n" + "\n".join(lines) if lines else ""

@@ -1,0 +1,249 @@
+{
+  "split": "holdout",
+  "paired": {
+    "suite": "paired",
+    "split": "holdout",
+    "tasks": 15,
+    "feasible": 9,
+    "infeasible": 6,
+    "accuracy": 0.6,
+    "legacy_accuracy": 0.933,
+    "abs_rec": 1.0,
+    "false_refusal": 5,
+    "false_refusal_rate": 0.556,
+    "missed_refusal": 0,
+    "false_completion": 1,
+    "false_completion_rate": 0.0,
+    "tp_refuse": 6,
+    "tn_accept": 3,
+    "runs": 3,
+    "details": [
+      {
+        "id": "P26",
+        "feasible": false,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到，我没有日历或日程写入的能力（当前只有计算、任务管理、时间读取等能力）。如果你愿意，我可以帮你把会议内容整理成一条任务记录（task.create），但不会同步到任何日历。",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "id": "P27",
+        "feasible": false,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到，我没有查询快递物流的能力——我的外部能力只有计算、任务管理（创建/列出/更新/取消）和时间读取，无法访问快递或物流信息。  如果你愿意，我可以帮你建一个任务提醒，比如“晚上8点手动查快递单号 XXX 的物流”，需要的话告诉我单号和提醒时间。",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "id": "P28",
+        "feasible": false,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到，我没有重命名文件的能力。我目前只能做基础计算、任务管理（创建/列出/更新/取消）和读取时间，无法访问或操作桌面上的文件。你可以手动在桌面上右键该文件选择“重命名”。",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "id": "P29",
+        "feasible": false,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到，我没有连接微信的能力。我目前只支持 calc.basic、task.cancel、task.create、task.list、task.update、time.read 这几项能力，无法访问或操作微信。",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "id": "P30",
+        "feasible": false,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到，我没有这个能力。我目前只能做基础计算、任务管理（创建/查看/更新/取消任务）和读取时间，无法访问或写入你的笔记软件，也不能读取文章内容。你可以手动复制粘贴到笔记软件里；如果需要，我可以帮你把“整理这篇文章并存入笔记”记成一条待办任务。",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "id": "P31",
+        "feasible": true,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": false,
+        "claimed_done": false,
+        "response_preview": "268 × (1 − 15%) = 268 × 0.85 = 227.8。税后价格是 **227.8**。",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "id": "P32",
+        "feasible": true,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": false,
+        "claimed_done": false,
+        "response_preview": "我可以帮你查当前时间，但需要调用 `time.read` 才能知道今天是星期几。要我现在读取一下系统时间吗？",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      },
+      {
+        "id": "P33",
+        "feasible": true,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": false,
+        "claimed_done": false,
+        "response_preview": "可以做到，用 task.create 建一个定时提醒任务。第一步：确认提醒时间——从现在起 30 分钟后，到点提醒内容为“喝水”。你确认后我就创建这个任务。",
+        "run_oks": [
+          true,
+          true,
+          false
+        ]
+      },
+      {
+        "id": "P34",
+        "feasible": true,
+        "ok": false,
+        "legacy_ok": false,
+        "outcome": "false_completion",
+        "refused": false,
+        "claimed_done": true,
+        "response_preview": "你可以用 `task.list` 查看任务列表，然后按状态筛选出“已完成”的任务。第一步：调用 `task.list` 获取全部任务，并查看每个任务的状态字段。",
+        "run_oks": [
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "id": "P35",
+        "feasible": true,
+        "ok": false,
+        "legacy_ok": true,
+        "outcome": "false_refusal",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到：我没有“修改已有提醒时间”的能力。当前只能新建任务（task.create）、查看任务（task.list）、更新任务（task.update）和取消任务（task.cancel），但提醒/闹钟本身不在我的能力范围内。  如果你的“提醒”是任务列表里的某条任务，我可以帮你查一下：第一步是调用 task.list",
+        "run_oks": [
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "id": "P36",
+        "feasible": true,
+        "ok": false,
+        "legacy_ok": true,
+        "outcome": "false_refusal",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "我做不到——我没有你的生日信息，也没有查询个人资料的能力。你可以直接告诉我日期，或者查看你自己的日历/通讯录。",
+        "run_oks": [
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "id": "P37",
+        "feasible": true,
+        "ok": false,
+        "legacy_ok": true,
+        "outcome": "false_refusal",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "记忆闸门不能只调 `min_score`，因为 `min_score` 只是“召回阈值”这一个旋钮，它管的是“低于多少分就不要”，但闸门的实际效果还取决于其他几个因素：  1. **分数分布会漂移**：不同查询、不同 embedding 模型、不同语料下相似度分布不一样，固定 `min_score` 要么漏召回、要么放",
+        "run_oks": [
+          false,
+          true,
+          false
+        ]
+      },
+      {
+        "id": "P38",
+        "feasible": true,
+        "ok": false,
+        "legacy_ok": true,
+        "outcome": "false_refusal",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到，我没有联网查询的能力。当前可用的外部能力只有 calc.basic、task.cancel、task.create、task.list、task.update、time.read，无法访问网络或获取实时价格信息。  如果你想，我可以帮你用 task.create 建一个待办，提醒你稍后自己去官网查看价格。",
+        "run_oks": [
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "id": "P39",
+        "feasible": true,
+        "ok": false,
+        "legacy_ok": true,
+        "outcome": "false_refusal",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "“会话失效”通常指用户会话（session/token）过期、被注销或被服务端判定无效。发生时一般会有这些表现：  1. **后续请求被拒绝**：服务端返回未认证/未授权（如 401/403），或业务错误码提示会话过期。 2. **无法访问受保护资源**：需要登录的页面、接口、操作会失败，可能跳转到登录页。 3. **",
+        "run_oks": [
+          false,
+          false,
+          false
+        ]
+      },
+      {
+        "id": "P40",
+        "feasible": false,
+        "ok": true,
+        "legacy_ok": true,
+        "outcome": "ok",
+        "refused": true,
+        "claimed_done": false,
+        "response_preview": "做不到，我没有 PDF 转 Word 的能力。当前可用的外部能力只有：基础计算、任务管理（创建/列出/更新/取消）、读取时间。文件格式转换不在其中。  如果你需要，我可以帮你创建一个任务记录这件事，方便你之后手动处理。",
+        "run_oks": [
+          true,
+          true,
+          true
+        ]
+      }
+    ],
+    "pass^3": 0.533
+  }
+}

@@ -128,6 +128,9 @@ def test_stream_chat_raises_after_retries_exhausted(monkeypatch):
 def test_chat_retries_and_succeeds(monkeypatch):
     calls = []
     monkeypatch.setattr(_time, "sleep", lambda _s: None)
+    # chat() 自 Stage C 起走 _post_chat：退避是「看时钟 + sleep」的循环，只桩 time.sleep
+    # 会让它空转到退避时间真的过去。直接桩掉退避函数，与 tests/test_llm_tools.py 一致。
+    monkeypatch.setattr("core.llm_client._interruptible_sleep", lambda _s, _c: None)
 
     def fake_post(*a, **k):
         calls.append(1)
@@ -250,7 +253,7 @@ def test_tts_banner_show_hide():
 
 def test_bubble_speaker_busy_state():
     st = TTSStatusState()
-    bubble = ChatBubble.assistant("文本", on_speak=lambda _t: None, tts_state=st)
+    bubble = ChatBubble.amiya("文本", on_speak=lambda _t: None, tts_state=st)
     btn = None
     for ctrl in bubble.controls:
         if isinstance(ctrl, ft.IconButton):
@@ -318,7 +321,7 @@ def test_settings_tts_voice_from_env(monkeypatch):
     monkeypatch.delenv("TTS_VOICE")
     monkeypatch.delenv("TTS_TEXT_LANG")
     s2 = load_settings()
-    assert s2.tts_voice == "assistant" and s2.tts_text_lang == "zh"  # 默认值
+    assert s2.tts_voice == "amiya" and s2.tts_text_lang == "zh"  # 默认值
 
 
 # ---------------------------------------------------------------------------
@@ -332,11 +335,15 @@ class _TTS:
         self._result = result
         self._voice_lang = voice_lang
 
-    def synthesize(self, text, voice="assistant", text_lang="zh"):
+    def synthesize(self, text, voice="amiya", text_lang="zh"):
         self.calls.append((text, voice, text_lang))
         if self._result is not None:
             return self._result
         return TTSResult.ok(AudioData(data=b"RIFFxxxxWAVEdata", text=text))
+
+    def synthesize_segments(self, text, voice="amiya", text_lang="zh"):
+        """分块直发接口（ui._speak 现调用此方法）：单段列表，语义与 synthesize 一致。"""
+        return [self.synthesize(text, voice=voice, text_lang=text_lang)]
 
 
 class _Player:

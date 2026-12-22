@@ -64,6 +64,7 @@ class ContextAssembler:
         freeze_prefix: bool = False,
         static_prefix_cache: bool = False,
         evidence_cards: bool = False,
+        hyde_fusion: bool = False,
     ) -> None:
         self._pb = prompt_builder
         self._pm = persona_manager
@@ -74,6 +75,7 @@ class ContextAssembler:
         self._freeze_prefix = freeze_prefix
         self._static_cache = static_prefix_cache
         self._evidence_cards = evidence_cards
+        self._hyde_fusion = hyde_fusion
 
     def assemble(
         self,
@@ -82,6 +84,7 @@ class ContextAssembler:
         on_phase=None,
         now: Optional[datetime] = None,
         skills_block: str = "",
+        alt_query: str = "",
     ) -> AssembledContext:
         """组装一轮上下文。on_phase 保留原调用时机（retrieving → reasoning）。
 
@@ -118,6 +121,13 @@ class ContextAssembler:
             except Exception as e:  # noqa: BLE001
                 log.warning("知识检索失败：%s", e)
                 khits = []
+            if self._hyde_fusion and alt_query and khits:
+                try:
+                    alt = _retrieve_outcome(self._knowledge, alt_query, self._knowledge_top_k)
+                    from core.hyde import fuse_hits
+                    khits = fuse_hits(khits, list(alt.hits), top_k=self._knowledge_top_k)
+                except Exception as e:  # noqa: BLE001 - 融合失败退回原结果
+                    log.warning("HyDE 融合失败（退回原检索）：%s", e)
             if kn_outcome is not None:
                 TRACE.record("knowledge", kn_outcome)
             if khits:

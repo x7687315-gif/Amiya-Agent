@@ -48,11 +48,15 @@ class _Exec:
 
 
 def _rt(store, llm, executor):
+    # 预算三项显式给出（Stage C 起引擎不再有隐含默认值）；数字取与旧默认值相同
     return AgentRuntime(llm=llm, executor=executor,
-                        repo=RunRepository(store), bus=EventBus())
+                        repo=RunRepository(store), bus=EventBus(),
+                        max_steps=5, max_timeout_s=120.0, max_total_tokens=0)
 
 
-def _tool_schema(name="create_task"):
+def _tool_schema(name="manage_task"):
+    # 默认名必须是 facade 实际注册的工具名（Stage B / H1 之前这里是幽灵名 create_task，
+    # 和同样过期的 TOOL_DOMAIN 碰巧一致，所以 required_caps={"task_crud"} 能通过预检）
     spec = ToolSpec(name=name, description="d", parameters={"type": "object"},
                     permission=PermissionLevel.L1)
     return spec.white_listed_schema() if hasattr(spec, "white_listed_schema") else {
@@ -73,7 +77,7 @@ def test_preflight_blocks_missing_capability(tmp_path):
 
 def test_two_consecutive_failures_trip_breaker(tmp_path):
     store = SQLiteMemoryStore(str(tmp_path / "b.db"))
-    tc = ToolCall("c1", "create_task", {})
+    tc = ToolCall("c1", "manage_task", {})
     llm = _LLM([LLMResponse(None, [tc], "tool_calls"),
                 LLMResponse(None, [tc], "tool_calls")])
     ex = _Exec([(False, "invalid_params"), (False, "invalid_params")])

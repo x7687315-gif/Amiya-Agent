@@ -20,7 +20,7 @@ import flet as ft
 
 from ui.theme import c, t, sp, r, layout
 
-logger = logging.getLogger("assistant.ui.memory")
+logger = logging.getLogger("amiya.ui.memory")
 
 # 记忆类型 → 展示标签
 TYPE_LABEL: Dict[str, str] = {
@@ -52,15 +52,19 @@ class MemoryPanel(ft.Container):
         persona,
         memory: "Optional[object]" = None,
         on_extract: "Optional[Callable[[], int]]" = None,
+        proposal_gate: "Optional[object]" = None,
     ) -> None:
         super().__init__()
         self.persona = persona
         self.memory = memory  # MemoryManager 实例或 None（未启用）
         self._on_extract = on_extract  # 可选：点击「让助手整理候选」时调用，返回新候选数
+        self._proposal_gate = proposal_gate  # 可选：Tier 2 EvolutionProposalGate
         self._active_ids: Set[int] = set()
 
-        # 候选队列 + 我的记忆五栏
+        # 候选队列 + Tier 2 提案队列 + 我的记忆五栏
         self._cand_col = ft.Column(spacing=sp.SM)
+        self._proposal_col = ft.Column(spacing=sp.SM)
+        self._proposal_section: Optional[ft.Container] = None
         self._cat_cols: Dict[str, ft.Column] = {
             type_: ft.Column(spacing=sp.SM) for type_, _ in CENTER_CATEGORIES
         }
@@ -130,6 +134,21 @@ class MemoryPanel(ft.Container):
             padding=ft.Padding.only(left=sp.MD, right=sp.MD, top=sp.MD, bottom=sp.MD),
         )
 
+        # Tier 2 行为/偏好提案审阅区（仅当启用 proposal_gate 且有待审项时显示）
+        self._proposal_section = ft.Container(
+            content=ft.Column(
+                [
+                    ft.Text("行为提案（待审）", color=c.PRIMARY, size=t.TINY, weight=ft.FontWeight.BOLD),
+                    self._proposal_col,
+                ],
+                spacing=sp.SM,
+            ),
+            bgcolor=c.PRIMARY_SOFT,
+            border_radius=r.MD,
+            padding=ft.Padding.only(left=sp.MD, right=sp.MD, top=sp.MD, bottom=sp.MD),
+            visible=False,
+        )
+
         # 我的记忆（M3.3）：五分类分栏
         my_memory_label = ft.Text("我的记忆", color=c.TEXT_PRIMARY, size=t.TINY, weight=ft.FontWeight.BOLD)
         my_memory_sections = [
@@ -140,7 +159,8 @@ class MemoryPanel(ft.Container):
         # P6：滚动列末尾补一个尾垫——最后一个 Section 自带 bottom padding 会被
         # ListView 的可视边界吃掉，视觉上"最后一张卡片贴死面板底缘"。
         self.content = ft.Column(
-            [header, ft.Container(height=sp.XS), candidate_section, ft.Container(height=sp.MD),
+            [header, ft.Container(height=sp.XS), candidate_section, self._proposal_section,
+             ft.Container(height=sp.MD),
              my_memory_label, ft.Container(height=sp.XS), *my_memory_sections,
              ft.Container(height=sp.SM)],
             spacing=sp.LG,
@@ -215,7 +235,69 @@ class MemoryPanel(ft.Container):
         self._cand_col.controls.extend(
             [self._render_candidate(cand) for cand in candidates] or [self._empty("（没有待确认的事，助手目前没有提议）")]
         )
+        self._refresh_proposals()
         self._safe_update()
+
+    def _refresh_proposals(self) -> None:
+        """刷新 Tier 2 行为/偏好提案审阅区；无 gate 或无待审项时自动隐藏。"""
+        self._proposal_col.controls.clear()
+        gate = self._proposal_gate
+        if gate is None or self._proposal_section is None:
+            if self._proposal_section is not None:
+                self._proposal_section.visible = False
+            return
+        try:
+            proposals = gate.list_pending()
+        except Exception as e:  # noqa: BLE001 - 取数失败不影响主记忆区
+            logger.debug("读取待审提案失败（忽略）：%s", e)
+            self._proposal_section.visible = False
+            return
+        if not proposals:
+            self._proposal_section.visible = False
+            return
+        self._proposal_section.visible = True
+        self._proposal_col.controls.extend(self._render_proposal(p) for p in proposals)
+
+    def _render_proposal(self, prop) -> ft.Container:
+        pid = str(prop.proposal_id)
+        ptype = "偏好" if prop.proposal_type == "preference" else "行为规则"
+
+        def _approve(_e) -> None:
+            if self._proposal_gate is not None:
+                self._proposal_gate.approve_proposal(pid)
+                self.refresh()
+
+        def _reject(_e) -> None:
+            if self._proposal_gate is not None:
+                self._proposal_gate.reject_proposal(pid)
+                self.refresh()
+
+        badge = ft.Container(
+            content=ft.Text(ptype, color=c.PRIMARY_DARK, size=t.TINY, weight=ft.FontWeight.BOLD),
+            bgcolor=c.PRIMARY_LIGHT,
+            border_radius=r.FULL,
+            padding=ft.Padding.only(left=sp.SM, right=sp.SM, top=2, bottom=2),
+        )
+        actions = ft.Row(
+            [
+                ft.TextButton("批准", style=ft.ButtonStyle(color=c.PRIMARY), on_click=_approve),
+                ft.TextButton("拒绝", style=ft.ButtonStyle(color=c.TEXT_MUTED), on_click=_reject),
+            ],
+            spacing=sp.XS,
+        )
+        return ft.Container(
+            content=ft.Column(
+                [
+                    ft.Row([badge, ft.Container(expand=True), actions],
+                           vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                    ft.Text(str(prop.content), color=c.TEXT_PRIMARY, size=t.BODY),
+                ],
+                spacing=sp.XS,
+            ),
+            bgcolor=c.SURFACE_SECONDARY,
+            border_radius=r.SM,
+            padding=ft.Padding.only(left=sp.SM, right=sp.SM, top=sp.SM, bottom=sp.SM),
+        )
 
     def _safe_update(self) -> None:
         """控件挂到 page 之前（构造期）调用 update() 会抛 RuntimeError，这里兜底。

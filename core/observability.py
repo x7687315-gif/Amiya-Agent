@@ -107,6 +107,21 @@ def agent_span(operation: str, *, text: str = "", **attrs) -> "contextmanager":
     )
 
 
+def llm_span(operation: str, *, model: str, text: str = "") -> "contextmanager":
+    """LLM 调用 span：只记操作名、模型名与输入长度/哈希，不记正文。
+
+    供客户端内部**没有外层 agent span 包裹**的调用使用（如记忆抽取走的 chat()）。
+    Runtime 的模型步由引擎在外层用 agent_span 记，那边不重复包。
+    """
+    return span(
+        "invoke_llm", kind="client",
+        **{"gen_ai.operation.name": operation,
+           "gen_ai.request.model": model,
+           "gen_ai.input.length": len(text or ""),
+           "gen_ai.input.sha256_8": _digest(text) if text else None},
+    )
+
+
 def tool_span(tool_name: str, *, call_id: str = "", args: Optional[dict] = None) -> "contextmanager":
     """execute_tool span：参数只记键名与序列化长度。"""
     arg_names = ",".join(sorted((args or {}).keys()))[:200]

@@ -26,7 +26,9 @@ class KnowledgeManager:
         hybrid: bool = False,
         reranker=None, rerank_min: float = 0.3,
     ) -> None:
-        self.corpus = KnowledgeCorpus(directory, extra_dirs=extra_dirs)
+        self.corpus = KnowledgeCorpus(
+            directory, extra_dirs=extra_dirs,
+            extra_files=("README.md", "ROADMAP.md"))
         self.retriever = KnowledgeRetriever(
             self.corpus, embedder, top_k=top_k, hybrid=hybrid, reranker=reranker, rerank_min=rerank_min)
 

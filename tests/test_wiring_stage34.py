@@ -62,7 +62,8 @@ def test_preflight_triggers_on_free_text(tmp_path):
 
     store = SQLiteMemoryStore(str(tmp_path / "w.db"))
     rt = AgentRuntime(llm=SimpleNamespace(model="m"), executor=ToolExecutor(ToolRegistry()),
-                      repo=RunRepository(store), bus=EventBus())
+                      repo=RunRepository(store), bus=EventBus(),
+                      max_steps=5, max_timeout_s=120.0, max_total_tokens=0)
     guard = MonotonicSessionGuard()
     runner = TaskRunner(agent=SimpleNamespace(session_id="s", begin_task=lambda t: SimpleNamespace(
         system_prompt="s", messages=[{"role": "user", "content": t}], emotion="calm")),
@@ -71,4 +72,60 @@ def test_preflight_triggers_on_free_text(tmp_path):
         strict_guard=True)
     res = runner.run("帮我点击屏幕上的按钮")
     assert res.status is RunStatus.ABSTAINED_UNSUPPORTED
+    store.close()
+
+
+def test_preflight_zero_tool_calls(tmp_path):
+    """自由文本越界：执行器一次都不能被调用。"""
+    from core.application.runner import TaskRunner
+    from core.memory.store import SQLiteMemoryStore
+    from core.runtime.store import RunRepository
+    from core.runtime.events import EventBus
+    from core.runtime.engine import AgentRuntime
+    from core.tools.registry import ToolRegistry
+    from core.runtime.state import RunStatus
+
+    class _CountingExec:
+        def __init__(self):
+            self.calls = 0
+        def execute(self, *a, **k):
+            self.calls += 1
+            raise AssertionError("不应执行任何工具")
+
+    store = SQLiteMemoryStore(str(tmp_path / "z.db"))
+    ex = _CountingExec()
+    rt = AgentRuntime(llm=SimpleNamespace(model="m"), executor=ex,
+                      repo=RunRepository(store), bus=EventBus(),
+                      max_steps=5, max_timeout_s=120.0, max_total_tokens=0)
+    runner = TaskRunner(agent=SimpleNamespace(session_id="s", begin_task=lambda t: SimpleNamespace(
+        system_prompt="s", messages=[{"role": "user", "content": t}], emotion="calm")),
+        stack=SimpleNamespace(runtime=rt, registry=ToolRegistry(), executor=ex,
+                              bus=EventBus(), repo=RunRepository(store), tasks=None),
+        strict_guard=True)
+    res = runner.run("帮我点击屏幕上的按钮")
+    assert res.status is RunStatus.ABSTAINED_UNSUPPORTED
+    assert ex.calls == 0
+    store.close()
+
+
+def test_tier2_long_term_rule_goes_to_pending(tmp_path):
+    from core.governance import EvolutionProposalGate
+    from core.memory import HashingEmbedder, MemoryExtractor, MemoryManager, SQLiteMemoryStore
+    from core.memory.extraction_engine import ExtractionEngine
+
+    store = SQLiteMemoryStore(str(tmp_path / "t2.db"))
+    mgr = MemoryManager(store, embedder=HashingEmbedder(64))
+
+    class _LLM:
+        def chat(self, *a, **k):
+            return '[{"type":"preference","content":"以后回答先给结论","importance":6,"confidence":4}]'
+
+    eng = ExtractionEngine(MemoryExtractor(mgr), _LLM())
+    eng._proposal_gate = EvolutionProposalGate(store, mgr)
+    ids = eng.extract([{"role": "user", "content": "以后回答先给结论"}])
+
+    assert ids == []                                   # 不进候选
+    assert store._conn.execute("SELECT COUNT(*) FROM memory_candidate").fetchone()[0] == 0
+    pending = eng._proposal_gate.list_pending()
+    assert len(pending) == 1 and pending[0].status == "pending"
     store.close()

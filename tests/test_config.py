@@ -12,12 +12,32 @@ def test_missing_key_raises(monkeypatch):
 def test_loads_with_key(monkeypatch):
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-123")
     monkeypatch.delenv("DEEPSEEK_MODEL", raising=False)
-    monkeypatch.delenv("DEEPSEEK_THINKING", raising=False)
     s = load_settings()
     assert s.api_key == "sk-test-123"
     assert s.model == "deepseek-flash"  # 2.x 模型迁移（裁决 C，可回滚）
-    assert s.deepseek_thinking == "off"
     assert s.history_limit == 20
+
+
+# ----- Stage C（2026-12-12）：死配置不得回流（开工前文档 H7）-----
+# 下面这些字段曾经「读进 Settings、却没有任何生产代码消费」——用户照着文档设置了它们，
+# 什么都不会发生。Stage C 已删除；本用例防止它们被原样加回来。
+
+_RETIRED_FIELDS = [
+    "deepseek_thinking",                 # 已被三 Profile 的 CHAT_/AGENT_/RESEARCH_THINKING 取代
+    "knowledge_rerank",                  # 精排开关：CrossEncoderReranker 在生产中从未被构造
+    "rerank_low_confidence_threshold",
+    "enable_hybrid_rerank",
+    "enable_static_prefix_cache",        # 真正生效的是 PROMPT_PREFIX_FREEZE
+    "chat_reasoning_effort",             # 分步 / 聊天 effort：客户端只有实例级 effort，无可接线处
+    "agent_plan_reasoning_effort",
+    "agent_summary_reasoning_effort",
+]
+
+
+@pytest.mark.parametrize("field", _RETIRED_FIELDS)
+def test_retired_settings_fields_stay_removed(monkeypatch, field):
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test")
+    assert not hasattr(load_settings(), field), f"Settings.{field} 是已清理的死配置，不应复活"
 
 
 # ----- 持久化必须同步 os.environ（2026-09-06 审查 CRITICAL-1 修复） -----

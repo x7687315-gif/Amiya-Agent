@@ -22,6 +22,7 @@ class Evidence:
     ok: bool
     detail: str = ""
     call_id: str = ""
+    data: Optional[dict] = None
 
 
 @dataclass
@@ -30,8 +31,15 @@ class EvidenceLedger:
 
     entries: List[Evidence] = field(default_factory=list)
 
-    def add(self, tool: str, ok: bool, detail: str = "", call_id: str = "") -> None:
-        self.entries.append(Evidence(tool, ok, detail, call_id))
+    def add(
+        self,
+        tool: str,
+        ok: bool,
+        detail: str = "",
+        call_id: str = "",
+        data: Optional[dict] = None,
+    ) -> None:
+        self.entries.append(Evidence(tool, ok, detail, call_id, data))
 
     @property
     def total(self) -> int:

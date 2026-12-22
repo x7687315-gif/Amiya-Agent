@@ -73,4 +73,14 @@ jobs:
             tests/test_observability.py \
             tests/test_rerank.py \
             tests/test_grounding.py \
-            tests/test_capabilities_verification.py
+            tests/test_capabilities_verification.py \
+            tests/test_truthfulness_baseline.py \
+            tests/test_task_acceptance.py \
+            tests/test_permissions_m1.py \
+            tests/test_m7_and_proposals.py \
+            tests/test_hyde.py \
+            tests/test_hybrid_router.py \
+            tests/test_eval_runner.py \
+            tests/test_env_isolation.py \
+            tests/test_cache_and_mode_routing.py \
+            tests/test_bootstrap_backend.py

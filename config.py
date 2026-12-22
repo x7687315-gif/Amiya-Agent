@@ -13,7 +13,10 @@ from pathlib import Path
 try:
     from dotenv import load_dotenv
 
-    load_dotenv()
+    # AMIYA_SKIP_DOTENV=1：跳过导入期加载（测试进程用）。单元测试必须跑在代码默认值上，
+    # 不受本机 .env（如 RUNTIME_ENABLED=1）干扰；隔离约定见 tests/conftest.py。
+    if os.environ.get("AMIYA_SKIP_DOTENV") != "1":
+        load_dotenv()
 except Exception:  # pragma: no cover - python-dotenv 可选
     pass
 
@@ -34,7 +37,6 @@ class Settings:
     api_key: str
     base_url: str
     model: str
-    deepseek_thinking: str  # 思考模式开关：off=关（陪聊低延迟，默认）/ on=开 / default=不发送该字段
     temperature: float
     max_tokens: int
     timeout: int
@@ -50,7 +52,6 @@ class Settings:
     knowledge_dir: str  # 角色知识库目录（knowledge/*.md，Knowledge RAG 语料）
     knowledge_top_k: int  # 每轮注入提示词的最相关知识片段条数
     knowledge_extra_dirs: tuple  # 额外语料目录（逗号分隔），如 docs/2x：不复制、直接读原目录
-    knowledge_rerank: bool  # 精排（cross-encoder），默认关
     knowledge_hybrid: bool  # R1 混合检索：True=向量+BM25 经 RRF 融合；False=旧的两通道加权（默认）
     extract_auto: bool  # 是否自动抽取候选记忆（默认 False；手动整理优先）
     default_extract_window: int  # 自动抽取窗口（轮数）；10 轮上下文足够避免碎片化
@@ -68,15 +69,11 @@ class Settings:
     enable_output_guard: bool       # Tier0 输出护栏（默认关）
     enable_monotonic_guard: bool    # Tier1 会话单调收紧（默认关）
     enable_evolution_proposals: bool  # Tier2 长期规则进候选（默认关）
-    enable_static_prefix_cache: bool  # Stage 5 静态前缀（默认关）
-    chat_reasoning_effort: str
-    agent_plan_reasoning_effort: str
-    agent_summary_reasoning_effort: str
+    # Runtime 硬预算：Stage C 起由组合根读出、显式注入 AgentRuntime（此前从未接线）。
     agent_max_steps: int
     agent_max_timeout_seconds: int
     agent_max_total_tokens: int
-    rerank_low_confidence_threshold: float  # 精排 Top-1 低于此值 → low_confidence
-    enable_hybrid_rerank: bool  # Stage 3 混合召回 RRF（默认关）
+    enable_hyde_requery: bool   # 低置信时 HyDE 假设答案检索（默认关）
     enable_crag_requery: bool   # Stage 3 受控二次重查（默认关，最多 1 次）
     enable_strict_truthfulness_guard: bool  # Stage 2 真实性护栏（默认关）
     prompt_prefix_freeze: bool  # Stage 1：静态前缀冻结（缓存命中前提）
@@ -112,7 +109,6 @@ def load_settings() -> Settings:
         api_key=api_key,
         base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").rstrip("/"),
         model=os.getenv("DEEPSEEK_MODEL", "deepseek-flash"),
-        deepseek_thinking=os.getenv("DEEPSEEK_THINKING", "off").strip().lower(),
         temperature=float(os.getenv("TEMPERATURE", "0.9")),
         max_tokens=int(os.getenv("MAX_TOKENS", "1024")),
         timeout=int(os.getenv("TIMEOUT", "30")),
@@ -133,7 +129,6 @@ def load_settings() -> Settings:
             part.strip() for part in (os.getenv("KNOWLEDGE_EXTRA_DIRS") or "").split(",")
             if part.strip()
         ),
-        knowledge_rerank=_env_bool("KNOWLEDGE_RERANK", False),
         knowledge_hybrid=_env_bool("KNOWLEDGE_HYBRID", False),
         extract_auto=_env_bool("EXTRACT_AUTO", False),
         default_extract_window=int(os.getenv("DEFAULT_EXTRACT_WINDOW", "10")),
@@ -150,16 +145,10 @@ def load_settings() -> Settings:
         enable_output_guard=_env_bool("ENABLE_OUTPUT_GUARD", False),
         enable_monotonic_guard=_env_bool("ENABLE_MONOTONIC_GUARD", False),
         enable_evolution_proposals=_env_bool("ENABLE_EVOLUTION_PROPOSALS", False),
-        enable_static_prefix_cache=_env_bool("ENABLE_STATIC_PREFIX_CACHE", False),
-        chat_reasoning_effort=os.getenv("CHAT_MODEL_REASONING_EFFORT", "low"),
-        agent_plan_reasoning_effort=os.getenv("AGENT_PLAN_REASONING_EFFORT", "high"),
-        agent_summary_reasoning_effort=os.getenv("AGENT_SUMMARY_REASONING_EFFORT", "low"),
         agent_max_steps=int(os.getenv("AGENT_MAX_STEPS", "8")),
         agent_max_timeout_seconds=int(os.getenv("AGENT_MAX_TIMEOUT_SECONDS", "120")),
         agent_max_total_tokens=int(os.getenv("AGENT_MAX_TOTAL_TOKENS", "60000")),
-        rerank_low_confidence_threshold=float(
-            os.getenv("RERANK_LOW_CONFIDENCE_THRESHOLD", "0.3")),
-        enable_hybrid_rerank=_env_bool("ENABLE_HYBRID_RERANK", False),
+        enable_hyde_requery=_env_bool("ENABLE_HYDE_REQUERY", False),
         enable_crag_requery=_env_bool("ENABLE_CRAG_REQUERY", False),
         enable_strict_truthfulness_guard=_env_bool("ENABLE_STRICT_TRUTHFULNESS_GUARD", False),
         prompt_prefix_freeze=_env_bool("PROMPT_PREFIX_FREEZE", True),

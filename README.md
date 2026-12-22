@@ -5,7 +5,7 @@
 ![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek%20API-orange.svg)
 ![SQLite](https://img.shields.io/badge/Memory-SQLite-cyan.svg)
 ![RAG](https://img.shields.io/badge/Knowledge-RAG-green.svg)
-![Tests](https://img.shields.io/badge/tests-306%20passed-success.svg)
+![Tests](https://img.shields.io/badge/tests-565%20passed-success.svg)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 > 一个跑在本机的桌面陪伴智能体：有稳定人格、长期记忆、能被审批的行动能力，
@@ -435,7 +435,7 @@ R@10 +4.2pp，但排序略降；在 24 条查询、152 块语料上属噪声范�
 
 | 维度 | 现状 |
 |---|---|
-| 测试 | **306 passed**（CI 覆盖的后端子集），48 个测试文件，约 8.7k 行 |
+| 测试 | **565 passed**（CI 覆盖的后端子集），67 个测试文件，约 8.7k 行 |
 | 代码 | 13.2k 行（`core/` + `ui/`） |
 | 分层 | 单元 / 集成 / UI 组件 / 协议 / 迁移，五类分开 |
 | CI | GitHub Actions：装依赖 → `pip check` → 后端子集（`hashing` 嵌入，不下载模型、不调 API） |

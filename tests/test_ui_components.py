@@ -39,7 +39,7 @@ def test_components_construct(persona):
 
 def test_chat_bubble_factories():
     assert isinstance(ChatBubble.user("hi"), ft.Control)
-    assert isinstance(ChatBubble.assistant("yo"), ft.Control)
+    assert isinstance(ChatBubble.amiya("yo"), ft.Control)
     assert isinstance(ChatBubble.error("err"), ft.Control)
 
 
@@ -92,6 +92,137 @@ def test_persona_status_panel(persona):
     assert "23" in panel._companionship_label.value
     panel.set_recent_memories(["事件A", "事件B"])
     assert panel._recent == ["事件A", "事件B"]
+
+
+def test_persona_status_panel_has_no_placeholder_fake_data(persona):
+    """H4 回归：默认不展示写死的信赖度 70 与三条占位假记忆。"""
+    panel = PersonaStatusPanel(persona)
+    assert panel._trust is None
+    assert panel._trust_label.value == "—"
+    assert panel._trust_bar.value == 0.0
+    assert panel._recent == []
+    panel.set_activity("正在执行 manage_task", level="active")
+    assert panel._activity_level == "active"
+    assert "manage_task" in panel._activity_label.value
+    assert panel._activity_dot.bgcolor == c.STATE_THINKING
+
+
+def test_approval_dialog_cleans_overlay_and_rejects_on_dismiss():
+    """M12 回归：关闭/取消审批弹窗时必须移除 overlay 并立即回调 REJECTED。"""
+    import asyncio
+    from types import SimpleNamespace
+    from core.tools.permissions import ApprovalOutcome
+    from ui.app import AssistantApp
+
+    class _FakePage:
+        def __init__(self):
+            self.overlay = []
+            self.updates = 0
+
+        def update(self):
+            self.updates += 1
+
+    app = AssistantApp()
+    app.page = _FakePage()
+    outcomes = []
+    req = SimpleNamespace(tool_name="delete_task", reason="取消任务", args={"task_id": "t1"})
+
+    asyncio.run(app._show_approval_dialog(req, outcomes.append))
+    assert len(app.page.overlay) == 1
+    dialog = app.page.overlay[0]
+    assert dialog.on_dismiss is not None
+
+    # 模拟按 Esc / 点遮罩关闭
+    dialog.on_dismiss(None)
+    assert outcomes == [ApprovalOutcome.REJECTED]
+    assert app.page.overlay == []
+    # 重复触发应幂等
+    dialog.on_dismiss(None)
+    assert outcomes == [ApprovalOutcome.REJECTED]
+
+
+def test_on_phase_and_retrieval_status_drive_activity_indicator(persona):
+    """Stage E2：聊天阶段与检索降级/失败状态应准确投影到左栏活态状态条。"""
+    from types import SimpleNamespace
+    from ui.app import AssistantApp
+
+    app = AssistantApp()
+    panel = PersonaStatusPanel(persona)
+    app.persona_status = panel
+
+    app._on_phase("retrieving")
+    assert panel._activity_level == "active"
+    assert "检索" in panel._activity_label.value
+
+    app._on_phase("reasoning")
+    assert panel._activity_level == "active"
+    assert "思考" in panel._activity_label.value
+
+    app.agent = SimpleNamespace(
+        last_retrieval_status={"memory": {"status": "degraded"}, "knowledge": {"status": "ok"}},
+        last_retrieval={},
+    )
+    app._show_retrieval_trace()
+    assert panel._activity_level == "degraded"
+    assert "memory: degraded" in panel._activity_label.value
+
+    app.agent.last_retrieval_status = {"memory": {"status": "failed"}}
+    app._show_retrieval_trace()
+    assert panel._activity_level == "error"
+    assert "memory: failed" in panel._activity_label.value
+
+    app.agent.last_retrieval_status = {"memory": {"status": "ok"}}
+    app._show_retrieval_trace()
+    assert panel._activity_level == "idle"
+    assert panel._activity_label.value == "空闲"
+
+
+def test_handle_task_event_updates_activity_indicator(persona):
+    """Stage E2：Runtime 事件流应实时驱动左栏活态状态条。"""
+    from core.runtime.events import AgentEvent, EventType
+    from ui.app import AssistantApp
+
+    app = AssistantApp()
+    panel = PersonaStatusPanel(persona)
+    app.persona_status = panel
+
+    app._handle_task_event(AgentEvent.create("r1", EventType.RUN_STARTED, 1))
+    assert panel._activity_level == "active"
+    assert "执行" in panel._activity_label.value
+
+    app._handle_task_event(AgentEvent.create("r1", EventType.TOOL_STARTED, 2, {"tool": "manage_task"}))
+    assert panel._activity_level == "active"
+    assert "manage_task" in panel._activity_label.value
+
+    app._handle_task_event(AgentEvent.create("r1", EventType.APPROVAL_REQUIRED, 3, {"tool": "delete_task"}))
+    assert panel._activity_level == "degraded"
+    assert "delete_task" in panel._activity_label.value
+
+    app._handle_task_event(AgentEvent.create("r1", EventType.RUN_FAILED, 4, {"tool": "delete_task"}))
+    assert panel._activity_level == "error"
+    assert "delete_task" in panel._activity_label.value
+
+    app._handle_task_event(AgentEvent.create("r1", EventType.RUN_COMPLETED, 5))
+    assert panel._activity_level == "idle"
+    assert panel._activity_label.value == "空闲"
+
+
+def test_app_shutdown_closes_bridge_executor_and_scheduler():
+    """Stage E2 / N11：shutdown() 应安全依次关闭审批桥、工具执行器与调度器。"""
+    from types import SimpleNamespace
+    from ui.app import AssistantApp
+
+    calls: list[str] = []
+
+    app = AssistantApp()
+    app._approval_bridge = SimpleNamespace(close=lambda: calls.append("bridge.close"))
+    app._runtime_stack = SimpleNamespace(
+        executor=SimpleNamespace(shutdown=lambda: calls.append("executor.shutdown"))
+    )
+    app._scheduler = SimpleNamespace(stop=lambda: calls.append("scheduler.stop"))
+
+    app.shutdown()
+    assert calls == ["bridge.close", "executor.shutdown", "scheduler.stop"]
 
 
 def test_memory_panel(persona):
@@ -178,9 +309,9 @@ def test_thinking_overlay_phases():
 def test_chat_area_add_and_scroll_pause(persona):
     ca = ChatArea(persona)
     ca.add_user("用户好")
-    tc = ca.start_assistant()
-    ca.append_assistant_text(tc, "我")
-    ca.append_assistant_text(tc, "在。")
+    tc = ca.start_amiya()
+    ca.append_amiya_text(tc, "我")
+    ca.append_amiya_text(tc, "在。")
     ca.add_error("干扰")
 
     # 模拟用户向上滚动 -> 暂停自动回底 + 显示"新消息"按钮

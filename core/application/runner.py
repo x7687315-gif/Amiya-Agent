@@ -19,10 +19,62 @@ from typing import Callable, Optional
 from core.agent import Agent
 from core.runtime import RunResult, RunStatus
 from core.tools.permissions import Approver
+from core.verification import BLOCKED, FAILED
 
 from .facade import RuntimeStack
 
 log = logging.getLogger(__name__)
+
+_TASK_WRITE_ACTIONS = ("create", "update", "complete", "cancel")
+
+
+def verify_task_ledger(repo, ledger) -> Optional[bool]:
+    """N13 确定性任务验收函数：核对本 Run 中 manage_task / delete_task 的真实库状态。
+
+    - 无任何任务工具调用 → 返回 None（没有可自动校验的标准 → completed_unverified）。
+    - 有任务写操作：按 task_id 取最后一次写入的预期状态，逐一回读数据库核验；
+      任一写入缺少 task_id、记录不存在或状态不符 → 返回 False。
+    - 仅含成功的 list 只读调用 → 返回 True。
+    """
+    task_entries = [
+        e for e in getattr(ledger, "entries", ())
+        if e.tool in ("manage_task", "delete_task")
+    ]
+    if not task_entries:
+        return None
+
+    writes: dict[str, Optional[str]] = {}
+    saw_read_ok = False
+    for e in task_entries:
+        if not e.ok:
+            return False
+        data = e.data if isinstance(getattr(e, "data", None), dict) else {}
+        action = data.get("action")
+        if action in _TASK_WRITE_ACTIONS:
+            tid = str(data.get("task_id") or "").strip()
+            if not tid:
+                return False
+            expected_status = data.get("status")
+            if expected_status is not None:
+                writes[tid] = str(expected_status)
+            else:
+                writes.setdefault(tid, None)
+        elif action == "list":
+            saw_read_ok = True
+        else:
+            # 未知/无结构化元数据的任务调用不冒充已验证
+            return None
+
+    if not writes:
+        return True if saw_read_ok else None
+
+    for tid, expected_status in writes.items():
+        task = repo.get(tid)
+        if task is None:
+            return False
+        if expected_status is not None and task.status != expected_status:
+            return False
+    return True
 
 
 class TaskRunner:
@@ -88,11 +140,11 @@ class TaskRunner:
             if not ok:
                 return RunResult("", RunStatus.ABSTAINED_UNSUPPORTED, "",
                                  "缺少能力：" + ",".join(missing),
-                                 verification="blocked")
+                                 verification=BLOCKED)
 
         with self._lock:
             if self._running:
-                return RunResult("", RunStatus.FAILED, "", "已有任务在执行")
+                return RunResult("", RunStatus.FAILED, "", "已有任务在执行", verification=FAILED)
             self._running = True
             cancel = threading.Event()
             self._cancel = cancel
@@ -101,10 +153,19 @@ class TaskRunner:
         try:
             if on_event is not None:
                 dispose = self._stack.bus.subscribe(on_event)
-            # 跨 Run 的 tool_call_id 可能重复（模型侧 id 生成策略不保证全局唯一），
-            # 幂等集合只应约束「同一次 Run 内不重复执行」。
-            self._stack.executor.reset_idempotency()
+            # 跨 Run 的 tool_call_id 可能重复，且 Run 级临时放行缓存不得跨 Run 泄漏；
+            # Tier 1 MonotonicSessionGuard 保持单调收紧，不受 reset_run_state 影响。
+            reset_run = getattr(self._stack.executor, "reset_run_state", None)
+            if callable(reset_run):
+                reset_run()
+            else:
+                self._stack.executor.reset_idempotency()
             ctx = self._agent.begin_task(user_text)
+            tasks_repo = getattr(self._stack, "tasks", None)
+            acceptance = (
+                (lambda ledger: verify_task_ledger(tasks_repo, ledger))
+                if tasks_repo is not None else None
+            )
             result = self._stack.runtime.run(
                 ctx,
                 session_id=self._agent.session_id or "local",
@@ -114,6 +175,7 @@ class TaskRunner:
                 cancel=cancel,
                 required_caps=set(contract.required) if contract is not None else None,
                 strict_guard=self._strict_guard,
+                acceptance=acceptance,
             )
             with self._lock:
                 self._current_run_id = result.run_id

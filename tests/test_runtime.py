@@ -12,6 +12,10 @@ from core.runtime import (
 )
 from core.tools import ToolExecutor, ToolRegistry, ToolResult, ToolSpec
 from core.tools.base import PermissionLevel
+from core.tools.builtin import TimeTool
+from core.verification import (
+    BLOCKED, CANCELLED, COMPLETED_UNVERIFIED, COMPLETED_VERIFIED, FAILED,
+)
 
 
 # ---------- 状态机 ----------
@@ -114,7 +118,7 @@ def _setup(tmp_path, llm, *, tool=None):
     ex = ToolExecutor(reg)
     repo = RunRepository(store)
     bus = EventBus()
-    rt = AgentRuntime(llm=llm, executor=ex, repo=repo, bus=bus)
+    rt = AgentRuntime(llm=llm, executor=ex, repo=repo, bus=bus, **_BUDGET)
     return store, rt, bus, repo, t
 
 
@@ -202,3 +206,182 @@ def test_runtime_llm_error_classified(tmp_path):
     assert result.status is RunStatus.FAILED and "bad key" in result.error
     assert EventType.RUN_FAILED in [e.type for e in events]
     store.close()
+
+
+# ---------------------------------------------------------------------------
+# Stage B / M5（2026-12-12）：熔断跨 Run 泄漏 + verified 终态不可达
+# ---------------------------------------------------------------------------
+
+_BAD_TIME_CALL = {"timezone": "Not/AZone"}      # 让真实 TimeTool 返回 invalid_args 失败
+
+
+def test_failure_streak_does_not_leak_across_runs(tmp_path):
+    """_fail_streak 过去是 Runtime 实例级状态：两个**不同的** Run 各失败一次，第二个 Run 的
+    第一次失败就被算成"连续失败"而熔断。连续失败必须只在同一个 Run 内计数。"""
+    llm = _ScriptedLLM([
+        LLMResponse(None, [ToolCall("id-leak-1", "get_time", _BAD_TIME_CALL)], "tool_calls"),
+        LLMResponse("第一轮结束", [], "stop"),
+        LLMResponse(None, [ToolCall("id-leak-2", "get_time", _BAD_TIME_CALL)], "tool_calls"),
+        LLMResponse("第二轮结束", [], "stop"),
+    ])
+    store, rt, bus, repo, tool = _setup(tmp_path, llm, tool=TimeTool())
+    try:
+        tools = [tool.spec.white_listed_schema()]
+        first = rt.run(_ctx(), session_id="s1", tools=tools)
+        second = rt.run(_ctx(), session_id="s1", tools=tools)
+        assert first.status is RunStatus.COMPLETED, first.error
+        assert second.status is RunStatus.COMPLETED, second.error
+        assert llm.script == []                 # 四轮回复都被消费：两个 Run 都走到了最终回答
+    finally:
+        store.close()
+
+
+def test_verified_when_caller_supplies_a_passing_acceptance_check(tmp_path):
+    """引擎从不给 verify() 传 acceptance_met，verified 终态永远到不了。调用方提供**确定性**
+    验收函数且判定通过时，必须能到 completed_verified。"""
+    llm = _ScriptedLLM([
+        LLMResponse(None, [ToolCall("id-acc", "fake", {})], "tool_calls"),
+        LLMResponse("好了", [], "stop"),
+    ])
+    store, rt, bus, repo, tool = _setup(tmp_path, llm)
+    try:
+        result = rt.run(_ctx(), session_id="s1", tools=[tool.spec.white_listed_schema()],
+                        acceptance=lambda ledger: ledger.total >= 1 and ledger.failures == 0)
+        assert result.status is RunStatus.COMPLETED
+        assert result.verification == COMPLETED_VERIFIED
+    finally:
+        store.close()
+
+
+def test_without_acceptance_check_a_successful_run_stays_unverified(tmp_path):
+    """没有验收函数 = 没有可自动校验的标准。工具全部成功也不能自称"已验证"。"""
+    llm = _ScriptedLLM([
+        LLMResponse(None, [ToolCall("id-noacc", "fake", {})], "tool_calls"),
+        LLMResponse("好了", [], "stop"),
+    ])
+    store, rt, bus, repo, tool = _setup(tmp_path, llm)
+    try:
+        result = rt.run(_ctx(), session_id="s1", tools=[tool.spec.white_listed_schema()])
+        assert result.status is RunStatus.COMPLETED
+        assert result.verification == COMPLETED_UNVERIFIED
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize("check", [
+    lambda ledger: False,                       # 判定不通过
+    lambda ledger: (_ for _ in ()).throw(RuntimeError("验收器崩了")),   # 验收器自身出错
+])
+def test_acceptance_check_that_fails_or_raises_never_yields_verified(tmp_path, check):
+    """验收不通过、或验收器自己抛异常，都只能算"没验过"；验收器出错也不能中断 Run。"""
+    llm = _ScriptedLLM([
+        LLMResponse(None, [ToolCall("id-acc-bad", "fake", {})], "tool_calls"),
+        LLMResponse("好了", [], "stop"),
+    ])
+    store, rt, bus, repo, tool = _setup(tmp_path, llm)
+    try:
+        result = rt.run(_ctx(), session_id="s1", tools=[tool.spec.white_listed_schema()],
+                        acceptance=check)
+        assert result.status is RunStatus.COMPLETED
+        assert result.verification == COMPLETED_UNVERIFIED
+    finally:
+        store.close()
+
+
+# ---------------------------------------------------------------------------
+# Stage C / N10（2026-12-12）：每条终态都要带 verification
+#
+# 背景：_finish 收下 verification 形参，却只有「完成」路径有人在传。取消 / 失败 / 熔断 /
+# 预算这些终态的 RunResult.verification 一律是空串——统计六态分布时，这些 Run 会从
+# 分母里消失。约定见 docs/2x/STAGE_1_HANDOFF.md §2：非完成终态用
+# verify(blocked_reason=…, cancelled=…) 表达。
+#
+# 预算三项显式给出（Stage C 起引擎不再有隐含默认值）；数字取与旧默认值相同。
+# ---------------------------------------------------------------------------
+
+_BUDGET = dict(max_steps=5, max_timeout_s=120.0, max_total_tokens=0)
+
+
+def _runtime(tmp_path, llm, tool=None, **budget):
+    store = SQLiteMemoryStore(str(tmp_path / "rt.db"))
+    reg = ToolRegistry()
+    chosen = tool or _FakeTool()
+    reg.register(chosen)
+    rt = AgentRuntime(llm=llm, executor=ToolExecutor(reg), repo=RunRepository(store),
+                      bus=EventBus(), **{**_BUDGET, **budget})
+    return store, rt, chosen
+
+
+def test_cancelled_run_carries_cancelled_verification(tmp_path):
+    llm = _ScriptedLLM([LLMResponse("不该被用到", [], "stop")])
+    store, rt, tool = _runtime(tmp_path, llm)
+    try:
+        cancel = threading.Event()
+        cancel.set()
+        result = rt.run(_ctx(), session_id="s", tools=[tool.spec.white_listed_schema()],
+                        cancel=cancel)
+        assert result.status is RunStatus.CANCELLED
+        assert result.verification == CANCELLED
+    finally:
+        store.close()
+
+
+def test_llm_failure_carries_failed_verification(tmp_path):
+    llm = _ScriptedLLM([LLMError("401 bad key", "auth", 401)])
+    store, rt, tool = _runtime(tmp_path, llm)
+    try:
+        result = rt.run(_ctx(), session_id="s", tools=[tool.spec.white_listed_schema()])
+        assert result.status is RunStatus.FAILED
+        assert result.verification == FAILED
+    finally:
+        store.close()
+
+
+def test_circuit_breaker_carries_blocked_verification(tmp_path):
+    """同一工具连续失败 2 次 → 熔断。被熔断拦下的 Run 是「被阻断」，不是「失败」，更不是空串。"""
+    failing = ToolCall("id-block", "get_time", _BAD_TIME_CALL)
+    llm = _ScriptedLLM([LLMResponse(None, [failing], "tool_calls")] * 2)
+    store, rt, tool = _runtime(tmp_path, llm, tool=TimeTool())
+    try:
+        result = rt.run(_ctx(), session_id="s", tools=[tool.spec.white_listed_schema()])
+        assert result.status is RunStatus.ABSTAINED
+        assert result.verification == BLOCKED
+    finally:
+        store.close()
+
+
+def test_token_budget_carries_blocked_verification(tmp_path):
+    llm = _ScriptedLLM([LLMResponse("好了", [], "stop",
+                                   usage={"prompt_tokens": 10, "completion_tokens": 5})])
+    store, rt, tool = _runtime(tmp_path, llm, max_total_tokens=10)
+    try:
+        result = rt.run(_ctx(), session_id="s", tools=[tool.spec.white_listed_schema()])
+        assert result.status is RunStatus.ABSTAINED_BUDGET_EXCEEDED
+        assert result.verification == BLOCKED
+    finally:
+        store.close()
+
+
+def test_step_budget_carries_blocked_verification(tmp_path):
+    """步数耗尽是「预算触顶」，不是执行出错：状态沿用契约里的 failed(budget_exceeded)，
+    verification 如实记为 blocked。"""
+    llm = _ScriptedLLM([LLMResponse(None, [ToolCall("id-s", "fake", {})], "tool_calls")] * 2)
+    store, rt, tool = _runtime(tmp_path, llm, max_steps=2)
+    try:
+        result = rt.run(_ctx(), session_id="s", tools=[tool.spec.white_listed_schema()])
+        assert result.status is RunStatus.FAILED and result.error == "budget_exceeded"
+        assert result.verification == BLOCKED
+    finally:
+        store.close()
+
+
+def test_capability_precheck_carries_blocked_verification(tmp_path):
+    llm = _ScriptedLLM([])                      # 预检就该挡回，模型一次都不该被调用
+    store, rt, tool = _runtime(tmp_path, llm)
+    try:
+        result = rt.run(_ctx(), session_id="s", tools=[tool.spec.white_listed_schema()],
+                        required_caps={"gui_automation"}, strict_guard=True)
+        assert result.status is RunStatus.ABSTAINED_UNSUPPORTED
+        assert result.verification == BLOCKED
+    finally:
+        store.close()

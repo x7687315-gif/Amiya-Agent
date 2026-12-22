@@ -168,6 +168,14 @@ def test_missing_choices_raises_protocol():
     assert ei.value.kind == "protocol"
 
 
+def test_non_dict_message_raises_protocol():
+    """message 不是对象时也必须收敛为 LLMError(protocol)，不能漏出裸 AttributeError。"""
+    with mock_api([(200, {"choices": [{"message": "not-a-dict"}]}, {})]) as (url, _):
+        with pytest.raises(LLMError) as ei:
+            _client(url).chat_with_tools("s", MSGS, tools=TOOLS)
+    assert ei.value.kind == "protocol"
+
+
 def test_non_json_body_raises_protocol():
     with mock_api([(200, "<html>not json</html>", {})]) as (url, _):
         with pytest.raises(LLMError) as ei:
@@ -367,3 +375,118 @@ def test_no_thinking_field_when_unset():
     with mock_api([(200, _ok(content="ok"), {})]) as (url, recv):
         DeepSeekLLMClient(api_key="k", base_url=url).chat("s", MSGS)
     assert "thinking" not in recv[0]
+
+
+# ---------------------------------------------------------------------------
+# Stage C（2026-12-12）：旧路径 chat() 的埋点与脱敏（N4、M23）
+#
+# chat() 是记忆抽取与主动问候的实际入口，却既不记 metrics 也不记 span——抽取链路
+# 是否还活着，在观测数据里完全不可见。它的异常分支也没有脱敏，而调用方会把异常
+# 文本原样写进 warning 日志。
+# ---------------------------------------------------------------------------
+
+_SECRET = "sk-test-SECRET"
+
+
+def _otel(tmp_path, monkeypatch):
+    import core.observability as obs
+
+    path = tmp_path / "otel.jsonl"
+    monkeypatch.setattr(obs, "_WRITER", obs.SpanWriter(str(path)))
+    return path
+
+
+def _records(path):
+    return [json.loads(l) for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+def test_legacy_chat_records_metrics(tmp_path, monkeypatch):
+    m = tmp_path / "metrics.jsonl"
+    monkeypatch.setattr(lc, "_METRICS_PATH", m)
+    usage = {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+             "prompt_cache_hit_tokens": 4}
+    with mock_api([(200, _ok(content="ok", usage=usage), {})]) as (url, _):
+        assert _client(url).chat("sys", MSGS) == "ok"
+    entries = [e for e in _records(m) if e["caller"] == "chat"]
+    assert len(entries) == 1, "chat() 必须像 chat_with_tools 一样记一条 usage"
+    e = entries[0]
+    assert e["prompt_tokens"] == 10 and e["completion_tokens"] == 5 and e["cache_hit_tokens"] == 4
+    assert isinstance(e["latency_ms"], int) and e["model"] == "deepseek-flash"
+
+
+def test_legacy_chat_writes_otel_span_without_raw_text(tmp_path, monkeypatch):
+    path = _otel(tmp_path, monkeypatch)
+    usage = {"prompt_tokens": 10, "completion_tokens": 5, "prompt_cache_hit_tokens": 4}
+    with mock_api([(200, _ok(content="ok", usage=usage), {})]) as (url, _):
+        _client(url).chat("sys", [{"role": "user", "content": "我的身份证号是 123456"}])
+    rec = _records(path)[0]
+    assert rec["name"] == "invoke_llm" and rec["status"] == "ok"
+    attrs = rec["attributes"]
+    assert attrs["gen_ai.operation.name"] == "chat"
+    assert attrs["gen_ai.request.model"] == "deepseek-flash"
+    assert attrs["gen_ai.usage.input_tokens"] == 10
+    assert attrs["gen_ai.usage.output_tokens"] == 5
+    assert attrs["gen_ai.usage.prompt_cache_hit_tokens"] == 4
+    assert isinstance(rec["duration_ms"], float)
+    raw = path.read_text(encoding="utf-8")
+    assert "身份证" not in raw and "123456" not in raw   # 只记长度与哈希，不记正文
+
+
+def test_legacy_chat_failure_is_visible_in_span(tmp_path, monkeypatch):
+    """抽取调用失败也必须留痕：过去一次 401 只会变成一条 warning，观测数据里查不到。"""
+    path = _otel(tmp_path, monkeypatch)
+    with mock_api([(401, {"error": {"message": "no"}}, {})]) as (url, _):
+        with pytest.raises(RuntimeError):
+            _client(url).chat("sys", MSGS)
+    rec = _records(path)[0]
+    assert rec["name"] == "invoke_llm" and rec["status"] == "error"
+
+
+def test_legacy_chat_redacts_api_key_from_every_error_branch(tmp_path, monkeypatch):
+    """chat() 的调用方会把异常文本写进日志：四个失败分支都不能回显 Key。"""
+    cases = [
+        (401, {"error": {"message": f"invalid key {_SECRET}"}}, {}),      # 非 200
+        (200, f"<html>bad gateway {_SECRET}</html>", {}),                  # 非 JSON 正文
+        (200, {"error": {"message": f"boom {_SECRET}"}, "usage": {}}, {}),  # 200 错误体
+        (200, {"choices": "not-a-list", "echo": _SECRET}, {}),             # 结构异常
+    ]
+    for status, body, headers in cases:
+        with mock_api([(status, body, headers)]) as (url, _):
+            with pytest.raises(RuntimeError) as ei:
+                _client(url, key=_SECRET).chat("sys", MSGS)
+        assert _SECRET not in str(ei.value), (status, str(ei.value))
+
+
+def test_legacy_chat_structure_error_is_truncated(tmp_path, monkeypatch):
+    """异常文本不得拼入完整响应对象：既撑爆日志，也可能把正文里的内容带出去。"""
+    padding = "P" * 5000
+    with mock_api([(200, {"choices": "weird", "padding": padding}, {})]) as (url, _):
+        with pytest.raises(RuntimeError) as ei:
+            _client(url).chat("sys", MSGS)
+    assert padding not in str(ei.value) and len(str(ei.value)) < 400
+
+
+def test_tools_path_errors_never_echo_the_key():
+    """chat_with_tools 的两个 200 失败分支（错误体、结构异常）同样不得回显 Key。"""
+    bodies = [
+        {"error": {"message": f"boom {_SECRET}"}, "usage": {}},
+        {"choices": "weird", "echo": _SECRET},
+    ]
+    for body in bodies:
+        with mock_api([(200, body, {})]) as (url, _):
+            with pytest.raises(LLMError) as ei:
+                _client(url, key=_SECRET).chat_with_tools("s", MSGS, tools=TOOLS)
+        assert _SECRET not in str(ei.value), str(ei.value)
+
+
+def test_stream_chat_error_redacts_api_key():
+    with mock_api([(401, {"error": {"message": f"invalid key {_SECRET}"}}, {})]) as (url, _):
+        with pytest.raises(RuntimeError) as ei:
+            list(_client(url, key=_SECRET).stream_chat("sys", MSGS))
+    assert _SECRET not in str(ei.value) and "***" in str(ei.value)
+
+
+def test_redact_with_empty_secret_is_a_no_op():
+    """空密钥时 str.replace("", …) 会在每个字符之间插入占位符——必须原样返回。"""
+    assert lc._redact("DeepSeek 返回 401", "") == "DeepSeek 返回 401"
+    assert lc._redact(f"invalid key {_SECRET}", _SECRET) == "invalid key ***"

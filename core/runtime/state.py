@@ -17,7 +17,8 @@ class RunStatus(str, Enum):
     CANCELLED = "cancelled"
     ABSTAINED = "abstained"
     ABSTAINED_UNSUPPORTED = "abstained_unsupported"
-    ABSTAINED_BLOCKED = "abstained_blocked"  # 连续失败熔断：主动停手，不等步数耗尽
+    ABSTAINED_BLOCKED = "abstained_blocked"
+    ABSTAINED_BUDGET_EXCEEDED = "abstained_budget_exceeded"  # 连续失败熔断：主动停手，不等步数耗尽
 
 
 TERMINAL = frozenset({RunStatus.COMPLETED, RunStatus.FAILED, RunStatus.CANCELLED})
