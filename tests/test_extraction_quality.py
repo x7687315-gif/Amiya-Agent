@@ -12,9 +12,10 @@
   ExtractionEngine 永远只写 memory_candidate 闸门，绝不直写 long_term 正表。
 
 运行：
-  需要 DEEPSEEK_API_KEY 与网络。无 key 时整组（含 Case 1-4）自动 skip。
-  - pytest：  python -m pytest tests/test_extraction_quality.py -v
-  - 直跑报告：python tests/test_extraction_quality.py
+  Case 1-4 直接调用真实 DeepSeek（按 token 计费），默认 skip。只有**显式**设置
+  AMIYA_RUN_LIVE_API_TESTS=1 且能拿到 DEEPSEEK_API_KEY（进程环境或仓库根 .env）时才执行：
+  - pytest：  AMIYA_RUN_LIVE_API_TESTS=1 python -m pytest tests/test_extraction_quality.py -v
+  - 直跑报告：python tests/test_extraction_quality.py（直跑即真实调用，自己读 .env）
 
 设计意图：本项目的卖点不是「写了个数据库」，而是「设计了一个不会污染人格与
 用户记忆的长期陪伴 Agent」。这些用例就是那个体感的验收门槛。
@@ -23,24 +24,51 @@ from __future__ import annotations
 
 import os
 import sys
+from pathlib import Path
 
 import pytest
-
-# 计算 HAS_KEY 前先加载 .env（load_dotenv 在 config 内部，但本模块在 import config
-# 之前就读取了 os.getenv，故这里显式加载一次，确保 `python -m pytest` 也能吃到 .env）。
-try:
-    from dotenv import load_dotenv
-
-    load_dotenv()
-except Exception:  # pragma: no cover - python-dotenv 可选
-    pass
 
 from core.memory import MemoryManager, SQLiteMemoryStore
 from core.memory.extractor import MemoryExtractor
 from core.memory.extraction_engine import ExtractionEngine
 
-HAS_KEY = bool((os.getenv("DEEPSEEK_API_KEY") or "").strip())
-requires_key = pytest.mark.skipif(not HAS_KEY, reason="需要 DEEPSEEK_API_KEY 才能跑真实抽取")
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _api_key() -> str:
+    """取 Key：先看进程环境，再看仓库根 .env（只读，不写回 os.environ）。"""
+    key = (os.getenv("DEEPSEEK_API_KEY") or "").strip()
+    if not key:
+        try:
+            from dotenv import dotenv_values
+
+            key = (dotenv_values(_ROOT / ".env").get("DEEPSEEK_API_KEY") or "").strip()
+        except Exception:  # pragma: no cover - python-dotenv 可选
+            key = ""
+    return key
+
+
+# 真实 API 用例的显式 opt-in（Stage A，2026-12-12）。
+# 过去只要本机 .env 里有 Key，每次全量 pytest 都会真的打 DeepSeek；且本模块在导入期就
+# load_dotenv()。现在未 opt-in 时既不读 .env 也不发请求，隔离约定见 tests/conftest.py。
+_RUN_LIVE = os.environ.get("AMIYA_RUN_LIVE_API_TESTS", "").strip() == "1"
+_HAS_KEY = _RUN_LIVE and bool(_api_key())
+requires_key = pytest.mark.skipif(
+    not _HAS_KEY,
+    reason=(
+        "真实 DeepSeek 抽取用例需显式 opt-in：AMIYA_RUN_LIVE_API_TESTS=1（按 token 计费）"
+        if not _RUN_LIVE
+        else "已 opt-in，但进程环境与仓库根 .env 中都没有 DEEPSEEK_API_KEY"
+    ),
+)
+
+
+@pytest.fixture
+def live_api_key(monkeypatch) -> str:
+    """把 Key 注入**本条用例**的环境（_build_engine 里的 load_settings 需要它），用例结束即还原。"""
+    key = _api_key()
+    monkeypatch.setenv("DEEPSEEK_API_KEY", key)
+    return key
 
 
 # ---------- 离线结构不变式（Gate）：不需要 key / 网络 ----------
@@ -165,7 +193,7 @@ CASES = [
 
 @pytest.mark.parametrize("name,turns,check", CASES, ids=[c[0] for c in CASES])
 @requires_key
-def test_real_extraction(name, turns, check):
+def test_real_extraction(live_api_key, name, turns, check):
     mgr, cands = _run(turns)
     check(mgr, cands)
 
@@ -173,6 +201,14 @@ def test_real_extraction(name, turns, check):
 # ---------- 直跑报告（python tests/test_extraction_quality.py） ----------
 
 if __name__ == "__main__":
+    # 直跑即真实调用：只有这里才显式读 .env（pytest 路径见上面的 opt-in 守卫）。
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(_ROOT / ".env")
+    except Exception:  # pragma: no cover - python-dotenv 可选
+        pass
+    HAS_KEY = bool((os.getenv("DEEPSEEK_API_KEY") or "").strip())
     if not HAS_KEY:
         print("SKIP: 未设置 DEEPSEEK_API_KEY，无法运行真实抽取质量测试。")
         print("      请先 export DEEPSEEK_API_KEY=sk-xxx 再运行。")

@@ -58,6 +58,7 @@ class Agent:
         output_guard=None,
         evidence_cards: bool = False,
         crag_requery: bool = False,
+        hyde_requery: bool = False,
         extract_auto: bool = False,
         default_extract_window: int = 10,
         manual_extract_window: int = 20,
@@ -111,12 +112,14 @@ class Agent:
             knowledge=knowledge, knowledge_top_k=knowledge_top_k,
             freeze_prefix=prefix_freeze,
             evidence_cards=evidence_cards,
+            hyde_fusion=hyde_requery,
         )
         # 记忆抽取（Step 2.7 M2.1）：可选依赖，默认不触发
         self._extractor = extractor
         self._extract_fail_count = 0
         self._output_guard = output_guard
         self._crag_requery = crag_requery
+        self._hyde_requery = hyde_requery
         self._extract_auto = extract_auto
         self._default_extract_window = default_extract_window
         self._manual_extract_window = manual_extract_window
@@ -422,6 +425,27 @@ class Agent:
             log.warning("读取 session_id 失败（已忽略）：%s", e)
             return ""
 
+    @staticmethod
+    def _with_user_prefix(window: List[Dict[str, str]],
+                          ctx: "AssembledContext") -> List[Dict[str, str]]:
+        """把本轮的动态块（ctx.user_prefix）拼到**最后一条 user 消息**之前，返回新列表。
+
+        与 reply() 里的拼接是同一规则（2026-12-12，N15）：前缀冻结把时间 / 情绪 / 记忆 / 知识
+        挪出了 system，谁发请求谁负责把它带回本轮的 user 消息。过去只有对话路径这么做，
+        任务与联网路径检索照常执行，结果却没有送到模型面前。
+        边界：没有动态块、窗口为空、窗口里没有 user 消息时，原样返回窗口的副本；不改入参。
+        """
+        prefix = getattr(ctx, "user_prefix", "") or ""
+        if not prefix:
+            return list(window)
+        window = list(window)
+        for i in range(len(window) - 1, -1, -1):
+            if window[i].get("role") == "user":
+                window[i] = {"role": "user",
+                             "content": prefix + (window[i].get("content") or "")}
+                break
+        return window
+
     def begin_task(self, user_text: str) -> "AssembledContext":
         """非流式路径入口（任务 / 联网共用）：落用户消息 + 组装上下文，**不请求 LLM**。
 
@@ -429,6 +453,8 @@ class Agent:
         同一 on_retrieval 时机与异常吞噬），差别只有一处：把 `messages` 一并返回，
         交给任务 Runtime 或联网研究器去做单次/多轮请求。用户消息先落库再执行，
         网络/工具失败也不丢。
+        前缀冻结开启时，本轮动态块与 `reply()` 一样拼在最后一条 user 消息之前，
+        三个返回点（正常 / HyDE 融合 / CRAG 重查）都走 `_with_user_prefix`。
         """
         from dataclasses import replace
 
@@ -446,11 +472,23 @@ class Agent:
             from core.crag import rewrite_query, should_requery
             statuses = list((ctx.metadata.get("retrieval") or {}).values())
             if should_requery(statuses):
+                # A 方案：低置信时先生成假设答案（HyDE），用它与原查询做 RRF 融合
+                if self._hyde_requery:
+                    from core.hyde import generate_hypothesis
+                    hyp = generate_hypothesis(self.llm, user_text)
+                    if hyp:
+                        fused = self._context_assembler.assemble(
+                            user_text, on_phase=self._on_phase, skills_block=catalog,
+                            alt_query=hyp)
+                        fused = replace(fused, messages=self._with_user_prefix(window, fused))
+                        fused.metadata["hyde_used"] = True
+                        fused.metadata["hyde_len"] = len(hyp)
+                        return fused
                 new_q = rewrite_query(user_text)
                 if new_q:
                     retry = self._context_assembler.assemble(
                         new_q, on_phase=self._on_phase, skills_block=catalog)
-                    retry = replace(retry, messages=list(window))
+                    retry = replace(retry, messages=self._with_user_prefix(window, retry))
                     retry.metadata["crag_requeried"] = True
                     retry.metadata["crag_query"] = new_q
                     log.info("CRAG 重查：%r → %r", user_text, new_q)
@@ -462,7 +500,7 @@ class Agent:
                 self._on_retrieval(ctx.hits)
             except Exception as e:  # noqa: BLE001
                 log.warning("on_retrieval 回调异常：%s", e)
-        return replace(ctx, messages=list(window))
+        return replace(ctx, messages=self._with_user_prefix(window, ctx))
 
     def finish_task(self, final_text: str, *, emotion: str = "calm") -> None:
         """非流式路径收尾：与 `reply()` 的收尾段等价（落库/窗口/抽取/情绪/通知）。

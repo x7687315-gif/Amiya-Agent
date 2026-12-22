@@ -10,7 +10,7 @@ from core.knowledge.manager import KnowledgeManager
 from core.memory.embedder import HashingEmbedder, probe
 from core.memory.manager import MemoryManager
 from core.memory.store import SQLiteMemoryStore
-from ui.app import AmiyaApp
+from ui.app import AssistantApp
 
 
 class _BrokenEmbedder:
@@ -66,7 +66,7 @@ def test_knowledge_health_check(tmp_path):
 # ---------------------------------------------------------------- app
 
 def test_probe_retrieval_posts_notice_on_failure():
-    app = AmiyaApp()
+    app = AssistantApp()
     app._health_checks = [("记忆", lambda: "RuntimeError: boom")]
     shown: list[str] = []
     app.page = SimpleNamespace(run_task=lambda fn, arg: shown.append(arg))
@@ -77,7 +77,7 @@ def test_probe_retrieval_posts_notice_on_failure():
 
 
 def test_probe_retrieval_silent_when_healthy():
-    app = AmiyaApp()
+    app = AssistantApp()
     app._health_checks = [("记忆", lambda: None), ("知识", lambda: None)]
     shown: list[str] = []
     app.page = SimpleNamespace(run_task=lambda fn, arg: shown.append(arg))
@@ -88,7 +88,7 @@ def test_probe_retrieval_silent_when_healthy():
 
 
 def test_probe_treats_exception_as_problem():
-    app = AmiyaApp()
+    app = AssistantApp()
 
     def boom():
         raise OSError("model dir missing")
@@ -103,7 +103,7 @@ def test_probe_treats_exception_as_problem():
 
 
 def test_retrieval_notice_only_once():
-    app = AmiyaApp()
+    app = AssistantApp()
     notices: list[str] = []
     app.chat_area = SimpleNamespace(add_notice=notices.append)
 

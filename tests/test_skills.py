@@ -206,11 +206,13 @@ def test_runtime_stack_registers_skill_tool(tmp_path):
     skills = SkillRegistry.from_dir(str(tmp_path))
     store = SQLiteMemoryStore(":memory:")
 
-    stack = build_runtime_stack(llm=object(), store=store, skills=skills)
+    stack = build_runtime_stack(llm=object(), store=store, skills=skills,
+                                max_steps=8, max_timeout_s=120, max_total_tokens=60000)
     names = [s["function"]["name"] for s in stack.registry.schemas()]
     assert "load_skill" in names
 
-    stack2 = build_runtime_stack(llm=object(), store=store)
+    stack2 = build_runtime_stack(llm=object(), store=store,
+                                 max_steps=8, max_timeout_s=120, max_total_tokens=60000)
     names2 = [s["function"]["name"] for s in stack2.registry.schemas()]
     assert "load_skill" not in names2  # 无技能时不注册（不暴露空工具）
     store.close()

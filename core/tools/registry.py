@@ -42,6 +42,18 @@ class ToolRegistry:
             return [t.spec.white_listed_schema() for t in sorted(
                 self._tools.values(), key=lambda x: x.spec.name)]
 
+    def get_registered_capabilities(self) -> set:
+        """当前 Runtime 真实注册的能力域（由工具名推导，不读配置）。"""
+        from core.capabilities import domains_for_tools
+        return domains_for_tools(self.names())
+
+    def get_capability_manifest(self) -> str:
+        """一行式能力清单，供提示词与观测使用。"""
+        from core.capabilities import SUPPORTED_DOMAINS, UNSUPPORTED_DOMAINS
+        have = sorted(self.get_registered_capabilities())
+        return (f"supported={have}; declared={sorted(SUPPORTED_DOMAINS)}; "
+                f"unsupported={sorted(UNSUPPORTED_DOMAINS)}")
+
     def names(self) -> List[str]:
         with self._lock:
             return sorted(self._tools)

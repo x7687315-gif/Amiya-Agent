@@ -131,12 +131,17 @@ class MemoryManager:
             self._store.bump_turns(1)
         return msg_id
 
-    def recent_turns(self, limit: int = 40) -> List[Dict[str, str]]:
+    def recent_turns(
+        self, limit: int = 40, *, same_session_only: bool = False
+    ) -> List[Dict[str, str]]:
         """取最近 N 条对话（时间正序），用于冷启动恢复短期上下文。
 
-        跨会话取回：重启后助手仍接得上上次的话题，这是"记得住"的最小体现。
+        默认跨会话恢复（same_session_only=False）：重启后新建 MemoryManager 会生成
+        新的 session_id，仍需接上上次话题（见 test_cold_start_restores_history）；
+        需要严格单会话隔离时显式传 same_session_only=True（M7）。
         """
-        return self._store.recent_messages(limit=limit)
+        sid = self._session_id if same_session_only else None
+        return self._store.recent_messages(limit=limit, session_id=sid)
 
     def messages_since(self, msg_id: int, limit: int = 200) -> List[Dict[str, object]]:
         """取 id > msg_id 的对话（时间正序），供抽取书签增量处理。

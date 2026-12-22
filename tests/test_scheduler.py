@@ -13,7 +13,7 @@ from core.memory.store import SCHEMA_VERSION
 from core.memory.store import SQLiteMemoryStore
 from core.scheduler import TaskScheduler
 from core.tasks import TaskRepository
-from ui.app import AmiyaApp
+from ui.app import AssistantApp
 
 
 # ---------------------------------------------------------------- v5 迁移
@@ -186,7 +186,7 @@ def test_scheduler_interval_is_clamped():
 
 def test_show_task_due_adds_notice_and_skips_autorun_by_default():
     notices: list[str] = []
-    app = AmiyaApp()
+    app = AssistantApp()
     app.chat_area = SimpleNamespace(add_notice=notices.append)
     app._settings = SimpleNamespace(scheduler_autorun=False)
     autorun: list = []
@@ -200,7 +200,7 @@ def test_show_task_due_adds_notice_and_skips_autorun_by_default():
 
 
 def test_show_task_due_triggers_autorun_when_enabled():
-    app = AmiyaApp()
+    app = AssistantApp()
     app.chat_area = SimpleNamespace(add_notice=lambda text: None)
     app._settings = SimpleNamespace(scheduler_autorun=True)
     autorun: list = []
@@ -212,7 +212,7 @@ def test_show_task_due_triggers_autorun_when_enabled():
 
 
 def test_autorun_skips_when_busy():
-    app = AmiyaApp()
+    app = AssistantApp()
     app._runtime_stack = SimpleNamespace(router=SimpleNamespace(
         decide=lambda **kw: SimpleNamespace(path="runtime")))
     app._task_runner = SimpleNamespace(is_running=True)
@@ -227,7 +227,7 @@ def test_autorun_skips_when_busy():
 
 def test_autorun_uses_router_internal_task_signal():
     """internal_task 是 Router 的第三个信号，这里是它唯一的真实消费者。"""
-    app = AmiyaApp()
+    app = AssistantApp()
     seen: list = []
 
     def _decide(**kw):
@@ -247,7 +247,7 @@ def test_autorun_uses_router_internal_task_signal():
 
 
 def test_autorun_respects_router_refusal():
-    app = AmiyaApp()
+    app = AssistantApp()
     app._runtime_stack = SimpleNamespace(router=SimpleNamespace(
         decide=lambda **kw: SimpleNamespace(path="fast")))
     app._task_runner = SimpleNamespace(is_running=False)

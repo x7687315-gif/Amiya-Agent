@@ -173,7 +173,9 @@ def test_agent_finish_task_fires_on_reply_complete():
 # ---------------------------------------------------------------- TaskRunner 端到端
 
 def _runner(store, llm, *, approver=None):
-    stack = build_runtime_stack(llm=llm, store=store)
+    # 预算三项显式给出（Stage C 起装配层不再有隐含默认值）；数字取 Settings 的默认值
+    stack = build_runtime_stack(llm=llm, store=store,
+                                max_steps=8, max_timeout_s=120, max_total_tokens=60000)
     memory = MemoryManager(store)
     agent = Agent(persona=load_persona(), llm=llm, memory=memory)
     return TaskRunner(agent=agent, stack=stack, approver=approver), agent, stack
@@ -287,6 +289,21 @@ def test_task_runner_single_flight():
         result = runner.run("再来一个")
         assert result.status is RunStatus.FAILED
         assert "已有任务" in result.error
+    finally:
+        runner._running = False
+        store.close()
+
+
+def test_single_flight_rejection_carries_failed_verification():
+    """Stage C / N10：没进工具循环就被拒的调用，verification 也不能是空串。"""
+    from core.verification import FAILED
+
+    store = _store()
+    llm = _ScriptedLLM([LLMResponse("ok", [], "stop")])
+    runner, agent, stack = _runner(store, llm)
+    runner._running = True
+    try:
+        assert runner.run("再来一个").verification == FAILED
     finally:
         runner._running = False
         store.close()

@@ -4,15 +4,17 @@
 Router 只用三个可观测信号分流，不猜语义、不引分类器模型（简洁性预算）。
 """
 from .router import Handoff, RouteDecision, RequestRouter
-from .facade import RuntimeStack, build_runtime_stack
+from .facade import RuntimeStack, build_runtime_stack, build_task_llm
 from .approval import ApprovalBridge, ApprovalRequest
 from .runner import TaskRunner
 from .research import ResearchCall, ResearchResult, ResearchRunner, ResearchSource
+from .bootstrap import BackendBundle, build_backend
 
 __all__ = [
     "Handoff", "RouteDecision", "RequestRouter",
-    "RuntimeStack", "build_runtime_stack",
+    "RuntimeStack", "build_runtime_stack", "build_task_llm",
     "ApprovalBridge", "ApprovalRequest",
     "TaskRunner",
     "ResearchRunner", "ResearchResult", "ResearchSource", "ResearchCall",
+    "BackendBundle", "build_backend",
 ]

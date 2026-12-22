@@ -154,3 +154,14 @@ class EvolutionProposalGate:
             self._memory.remember("preference" if row[0] == "preference" else "fact",
                                   row[1], importance=6, confidence=5)
         return True
+
+    def reject_proposal(self, proposal_id: str) -> bool:
+        """人工拒绝：仅当当前为 pending 时置 rejected，不写入正式记忆。"""
+        with self._store._lock:  # noqa: SLF001
+            cur = self._store._conn.execute(
+                "UPDATE evolution_proposals SET status='rejected'"
+                " WHERE proposal_id=? AND status='pending'",
+                (proposal_id,),
+            )
+            self._store._conn.commit()
+            return cur.rowcount > 0

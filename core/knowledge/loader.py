@@ -36,15 +36,30 @@ class KnowledgeCorpus:
     source 会带上目录名前缀（如 `2x/ARCHITECTURE_2.0.md`）以便区分出处。
     """
 
-    def __init__(self, directory: "str | Path", *, extra_dirs: "tuple | list" = ()) -> None:
+    def __init__(self, directory: "str | Path", *, extra_dirs: "tuple | list" = (),
+                 extra_files: "tuple | list" = ()) -> None:
         self.directory = Path(directory)
         self.extra_dirs = [Path(d) for d in extra_dirs if str(d).strip()]
+        # 单文件（如 README.md）：产品文档常放在仓库根，不属于任何语料目录
+        self.extra_files = [Path(f) for f in extra_files if str(f).strip()]
         self.chunks: list[KnowledgeChunk] = self._load()
 
     def _load(self) -> list[KnowledgeChunk]:
         chunks = self._load_dir(self.directory, prefix="")
         for extra in self.extra_dirs:
             chunks.extend(self._load_dir(extra, prefix=f"{extra.name}/"))
+        for path in self.extra_files:
+            # 相对路径一律按"语料目录的父目录"解析（不依赖进程 CWD）：
+            # knowledge/ → 仓库根 README；测试临时目录 → 无根文档
+            if not path.is_absolute():
+                path = self.directory.parent / path
+            if not path.is_file():
+                log.info("知识附加文件不存在（已跳过）：%s", path)
+                continue
+            try:
+                chunks.extend(self._split(path.read_text(encoding="utf-8"), path.name))
+            except OSError as e:
+                log.warning("知识文件读取失败（已跳过）：%s：%s", path, e)
         return chunks
 
     def _load_dir(self, directory: Path, *, prefix: str) -> list[KnowledgeChunk]:

@@ -15,7 +15,7 @@ from core.application.research import (
 )
 from core.context import AssembledContext
 from core.llm_client import LLMError, LLMResponse
-from ui.app import AmiyaApp
+from ui.app import AssistantApp
 from ui.components.input_bar import InputBar
 from ui.components.research_card import ResearchCard
 
@@ -226,7 +226,7 @@ def test_input_bar_web_unavailable():
 
 
 def test_use_web_path_requires_capability_and_toggle():
-    app = AmiyaApp()
+    app = AssistantApp()
     app.input_bar = InputBar(on_send=lambda s: None, web_mode_available=True)
     assert app._use_web_path() is False
     app._research_runner = object()

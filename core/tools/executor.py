@@ -3,7 +3,7 @@
 契约来源：INTERFACE_CONTRACTS_2.0.md §5 · TOOL_SYSTEM.md §6。
 执行管线：
   1 registry.lookup(name)         # 未知工具 → unknown_tool（fail-closed）
-  2 幂等检查(tool_call_id)         # 已执行 → 拒绝重复
+  2 幂等检查(tool_call_id)         # 已执行 → 拒绝重复（校验与权限通过后才占坑）
   3 validator.validate(spec.parameters, args)
   4 permissions.check(spec, args)  # L2 → 审批（fail-closed）
   5 线程池执行 + timeout_s 看门狗   # 超时 → timeout（不强杀线程）
@@ -17,7 +17,11 @@ from __future__ import annotations
 
 import logging
 import threading
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import (
+    CancelledError as FutureCancelled,
+    ThreadPoolExecutor,
+    TimeoutError as FutureTimeout,
+)
 from typing import Callable, Optional, Set
 
 from .base import ToolResult, ToolResultErrorCode
@@ -47,6 +51,8 @@ class ToolExecutor:
         # 工具睡眠/卡住时 future 超时也无法让调用方及时返回（实测 0.4s 超时变 2s）。
         # 守护线程在后台自然结束，超时对调用方即时生效（Python 无法强杀线程，如实记录）。
         self._pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="amiya-tool")
+        self._closed = False
+        self._shutdown_lock = threading.RLock()
 
     def execute(
         self,
@@ -69,12 +75,13 @@ class ToolExecutor:
         if tool is None:
             return ToolResult.fail(ToolResultErrorCode.UNKNOWN_TOOL.value,
                                    f"未知工具：{name!r}")
-        # 2. 幂等：同 tool_call_id 不重复执行
+        # 2. 幂等（先查）：已执行过的 tool_call_id 直接拒绝。这里**只查不占**——占坑放在
+        #    校验与权限都通过之后，被拒绝的调用不能白占一个坑。
         with self._executed_lock:
-            if tool_call_id in self._executed:
-                return ToolResult.fail(ToolResultErrorCode.DUPLICATE_CALL.value,
-                                       f"工具调用已执行过：{tool_call_id!r}")
-            self._executed.add(tool_call_id)
+            already_run = tool_call_id in self._executed
+        if already_run:
+            return ToolResult.fail(ToolResultErrorCode.DUPLICATE_CALL.value,
+                                   f"工具调用已执行过：{tool_call_id!r}")
         spec = tool.spec
         # 3. 参数校验
         bad = self._validator.validate_or_result(spec.parameters, args)
@@ -86,6 +93,16 @@ class ToolExecutor:
             return ToolResult.fail(ToolResultErrorCode.PERMISSION_DENIED.value,
                                    f"权限不足：{decision.reason or decision.outcome.value}")
         # 5. 执行（长驻线程池 + 超时；超时对调用方即时返回）
+        if self._closed:
+            return ToolResult.fail(ToolResultErrorCode.EXECUTION_ERROR.value, "工具执行器已关闭")
+        # 2'. 幂等（后占）：到这里参数与权限都没问题了，才真正占坑。过去占坑在第 2 步，
+        #     校验失败 / 权限被拒的调用也会占坑，同一 id 改对参数、或审批通过后重试，
+        #     会被误报成 duplicate_call。
+        with self._executed_lock:
+            if tool_call_id in self._executed:
+                return ToolResult.fail(ToolResultErrorCode.DUPLICATE_CALL.value,
+                                       f"工具调用已执行过：{tool_call_id!r}")
+            self._executed.add(tool_call_id)
         if on_start is not None:
             try:
                 on_start()
@@ -101,6 +118,11 @@ class ToolExecutor:
                 future.cancel()
                 return ToolResult.fail(ToolResultErrorCode.TIMEOUT.value,
                                        f"工具执行超时（{spec.timeout_s}s）：{name}")
+            except FutureCancelled:
+                # shutdown(cancel_futures=True) 取消了尚在排队的调用。CancelledError 是
+                # BaseException 的子类，下面的 except Exception 接不住，必须显式处理。
+                return ToolResult.fail(ToolResultErrorCode.EXECUTION_ERROR.value,
+                                       "工具执行器已关闭，本次调用未执行")
         except Exception as exc:  # noqa: BLE001 - 工具异常收敛，不崩 Runtime
             logger.warning("工具执行异常：%s：%s", name, exc)
             return ToolResult.fail(ToolResultErrorCode.EXECUTION_ERROR.value,
@@ -118,3 +140,22 @@ class ToolExecutor:
         """清空幂等集合（仅测试/新 Run 初始化用；生产不应随意调用）。"""
         with self._executed_lock:
             self._executed.clear()
+
+    def reset_run_state(self) -> None:
+        """新 Run 启动时重置幂等集合与独立 Run 级审批放行缓存（不动 Tier 1 收紧守卫）。"""
+        self.reset_idempotency()
+        reset_approvals = getattr(self._permissions, "reset_run_approvals", None)
+        if callable(reset_approvals):
+            reset_approvals()
+
+    def shutdown(self, *, wait: bool = False, cancel_futures: bool = True) -> None:
+        """关闭工具线程池。幂等：重复调用无副作用；关闭后 execute 立即拒绝新调用。
+
+        Python 无法强杀线程：wait=False 时不等待已在执行的工具，只取消尚未开始的排队
+        任务；仍在运行的工具会在后台自然结束。
+        """
+        with self._shutdown_lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._pool.shutdown(wait=wait, cancel_futures=cancel_futures)
