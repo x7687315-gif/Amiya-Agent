@@ -83,4 +83,5 @@ jobs:
             tests/test_eval_runner.py \
             tests/test_env_isolation.py \
             tests/test_cache_and_mode_routing.py \
-            tests/test_bootstrap_backend.py
+            tests/test_bootstrap_backend.py \
+            tests/test_launcher.py

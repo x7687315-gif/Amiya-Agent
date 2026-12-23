@@ -16,7 +16,7 @@ import flet as ft
 
 from ui.theme import c, r
 
-logger = logging.getLogger("assistant.ui.handle")
+logger = logging.getLogger("amiya.ui.handle")
 
 
 class SplitHandle(ft.GestureDetector):
