@@ -12,7 +12,6 @@ from ui.components.chat_area import ChatArea
 from ui.components.input_bar import InputBar
 from ui.components.persona_drawer import PersonaDrawer
 from ui.components.empty_state import EmptyState
-from ui.components.thinking_indicator import ThinkingIndicator
 from ui.components.persona_status import PersonaStatusPanel
 from ui.components.memory_panel import MemoryPanel
 from ui.components.thinking_overlay import ThinkingOverlay
@@ -31,7 +30,6 @@ def test_components_construct(persona):
     InputBar(on_send=lambda t: None)
     PersonaDrawer(persona)
     EmptyState(persona)
-    ThinkingIndicator()
     PersonaStatusPanel(persona)
     MemoryPanel(persona)
     ThinkingOverlay()

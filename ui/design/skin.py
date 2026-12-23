@@ -29,7 +29,7 @@ from ui.design.avatar_provider import (
 )
 from ui.theme import Colors, apply_skin, c
 
-log = logging.getLogger("assistant.ui.skin")
+log = logging.getLogger("amiya.ui.skin")
 
 # 项目根（ui/design/skin.py → parents[2] = 仓库根）
 _ROOT = Path(__file__).resolve().parents[2]

@@ -1,1 +1,1 @@
-"""assistant-agent UI 包。"""
+"""amiya-agent UI 包。"""

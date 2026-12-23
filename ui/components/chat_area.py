@@ -5,13 +5,15 @@ from typing import Callable, List, Optional
 
 import flet as ft
 
-from ui.theme import ALIGN_CENTER, c, t, sp, r, layout, anim
+from ui.theme import ALIGN_CENTER, FONT_FAMILY, c, t, sp, r, layout, anim
 from ui.components.chat_bubble import ChatBubble
 from ui.components.date_nav import format_day
 from ui.components.speaker import MuteState
 from ui.components.thinking_overlay import ThinkingOverlay
 from ui.components.tts_status import TTSStatusState
 from ui.components.empty_state import EmptyState
+from ui.components.run_card import RunCard
+from ui.components.research_card import ResearchCard
 from ui.design.avatar_provider import AvatarProvider
 
 
@@ -124,7 +126,10 @@ class ChatArea(ft.Container):
             return
         self._chat_text_width = width
         for ctrl in self._list.controls:
-            ChatBubble.apply_width(ctrl, width)
+            if isinstance(ctrl, (RunCard, ResearchCard)):
+                ctrl.set_width(width)
+            else:
+                ChatBubble.apply_width(ctrl, width)
         try:
             self._list.update()
         except Exception:  # noqa: BLE001 - 未挂载时忽略
@@ -136,10 +141,12 @@ class ChatArea(ft.Container):
             self._has_messages = True
             self._list.controls.clear()
 
-    def add_user(self, text: str) -> None:
-        """添加用户消息并显示思考态覆盖层。"""
+    def add_user(self, text: str, ts: str | None = None) -> None:
+        """添加用户消息并显示思考态覆盖层。ts=HH:MM 常驻时间戳（P2）。"""
         self._ensure_message_list()
-        self._append_fade(ChatBubble.user(text, available_width=self._chat_text_width))
+        self._append_fade(
+            ChatBubble.user(text, available_width=self._chat_text_width, ts=ts)
+        )
         self._thinking_indicator = ThinkingOverlay(self._avatar_provider)
         self._list.controls.append(self._thinking_indicator)
         self._list.update()
@@ -150,11 +157,21 @@ class ChatArea(ft.Container):
         if isinstance(self._thinking_indicator, ThinkingOverlay):
             self._thinking_indicator.set_phase(phase)
 
-    def start_assistant(self) -> ft.Text:
-        """开始助手回复，移除思考指示器并返回文本控件用于流式更新。"""
+    def start_amiya(self) -> ft.Text:
+        """开始助手回复，移除思考指示器并返回文本控件用于流式更新。
+
+        持有气泡 holder：流式结束后由 set_active_ts 回填常驻时间戳（P2）。
+        """
         self._remove_thinking()
-        text_control = ft.Text("", color=c.TEXT_PRIMARY, size=14, selectable=True)
-        bubble = ChatBubble.assistant(
+        text_control = ft.Text(
+            "",
+            color=c.TEXT_PRIMARY,
+            size=t.BODY,
+            font_family=FONT_FAMILY,
+            style=ft.TextStyle(height=t.LINE_HEIGHT),
+            selectable=True,
+        )
+        bubble = ChatBubble.amiya(
             "",
             text_control=text_control,
             avatar_provider=self._avatar_provider,
@@ -163,11 +180,18 @@ class ChatArea(ft.Container):
             tts_state=self._tts_state,
             available_width=self._chat_text_width,
         )
+        self._active_holder = bubble
         self._append_fade(bubble)
         self._scroll_if_auto(layout.SCROLL_DURATION_FAST)
         return text_control
 
-    def append_assistant_text(self, text_control: ft.Text, delta: str) -> None:
+    def set_active_ts(self, ts: str) -> None:
+        """回填当前（最后一条）流式助手气泡的时间戳（P2 常驻时间戳）。"""
+        holder = getattr(self, "_active_holder", None)
+        if holder is not None:
+            ChatBubble.set_ts(holder, ts)
+
+    def append_amiya_text(self, text_control: ft.Text, delta: str) -> None:
         """向助手文本控件追加流式内容。"""
         text_control.value += delta
         text_control.update()
@@ -183,18 +207,19 @@ class ChatArea(ft.Container):
             self._thinking_indicator = None
             self._list.update()
 
-    def add_assistant(self, text: str) -> None:
-        """直接添加完整的助手消息（非流式或兜底）。"""
+    def add_amiya(self, text: str, ts: str | None = None) -> None:
+        """直接添加完整的助手消息（非流式或兜底）。ts=HH:MM 常驻时间戳。"""
         self._ensure_message_list()
         self._remove_thinking()
         self._append_fade(
-            ChatBubble.assistant(
+            ChatBubble.amiya(
                 text,
                 avatar_provider=self._avatar_provider,
                 on_speak=self._on_speak,
                 mute_state=self._mute_state,
                 tts_state=self._tts_state,
                 available_width=self._chat_text_width,
+                ts=ts,
             )
         )
         self._scroll_if_auto()
@@ -226,17 +251,20 @@ class ChatArea(ft.Container):
                     continue
                 if role == "user":
                     self._list.controls.append(
-                        ChatBubble.user(content, available_width=self._chat_text_width)
+                        ChatBubble.user(
+                            content, available_width=self._chat_text_width, ts=m.get("ts")
+                        )
                     )
                 elif role == "assistant":
                     self._list.controls.append(
-                        ChatBubble.assistant(
+                        ChatBubble.amiya(
                             content,
                             avatar_provider=self._avatar_provider,
                             on_speak=self._on_speak,
                             mute_state=self._mute_state,
                             tts_state=self._tts_state,
                             available_width=self._chat_text_width,
+                            ts=m.get("ts"),
                         )
                     )
         self._list.update()
@@ -272,6 +300,64 @@ class ChatArea(ft.Container):
             expand=True,
             padding=sp.XL,
         )
+
+    def add_run_card(
+        self,
+        run_id: str,
+        *,
+        on_cancel: Callable[[], None] | None = None,
+    ) -> RunCard:
+        """追加一张任务过程卡片（Phase 5B：Runtime 路径的可视化容器）。
+
+        卡片在 `run_started` 事件时创建；后续事件由 app 层转发给
+        `RunCard.apply_event`——聊天区不持有 Run 逻辑，只负责摆放。
+        """
+        self._ensure_message_list()
+        self._remove_thinking()
+        card = RunCard(run_id, on_cancel=on_cancel,
+                       available_width=self._chat_text_width)
+        self._append_fade(card)
+        return card
+
+    def add_research_card(self, *, title: str = "联网检索") -> ResearchCard:
+        """追加一张联网检索卡片（Phase 4B）。过程与来源同卡展示，与 RunCard 分开。"""
+        self._ensure_message_list()
+        self._remove_thinking()
+        card = ResearchCard(title=title, available_width=self._chat_text_width)
+        self._append_fade(card)
+        return card
+
+    def add_trace(self, text: str) -> None:
+        """追加一行「本轮参考」轨迹（真实检索结果，不是装饰）。
+
+        为什么需要它：带检索进度的思考态只在「发送 → 第一个字」之间闪现，
+        回复一出来就消失，用户很容易以为 RAG 没生效（2026-11-23 实机反馈）。
+        这一行是持久痕迹，数据来自本轮真实的命中数与知识库使用情况。
+        """
+        if not text or not text.strip():
+            return
+        row = ft.Row(
+            [
+                ft.Icon(ft.Icons.SEARCH_ROUNDED, size=11, color=c.TEXT_MUTED),
+                ft.Text(text, size=t.TINY, color=c.TEXT_MUTED),
+            ],
+            spacing=sp.XS,
+            tight=True,
+        )
+        self._list.controls.append(
+            ft.Container(
+                content=row,
+                padding=ft.Padding.only(left=sp.XXL + sp.SM, bottom=sp.SM),
+            )
+        )
+        self._list.update()
+        self._scroll_if_auto(layout.SCROLL_DURATION_FAST)
+
+    def add_notice(self, text: str) -> None:
+        """添加系统提示（到期提醒等）：中性色，不伪装成助手台词。"""
+        self._ensure_message_list()
+        self._append_fade(ChatBubble.notice(text, available_width=self._chat_text_width))
+        self._scroll_if_auto()
 
     def add_error(self, text: str) -> None:
         """添加系统错误提示。"""

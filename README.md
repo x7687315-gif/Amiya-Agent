@@ -5,17 +5,17 @@
 ![DeepSeek](https://img.shields.io/badge/LLM-DeepSeek%20API-orange.svg)
 ![SQLite](https://img.shields.io/badge/Memory-SQLite-cyan.svg)
 ![RAG](https://img.shields.io/badge/Knowledge-RAG-green.svg)
-![Tests](https://img.shields.io/badge/tests-565%20passed-success.svg)
+![Tests](https://img.shields.io/badge/tests-569%20passed-success.svg)
 ![License](https://img.shields.io/badge/License-MIT-yellow.svg)
 
 > 一个跑在本机的桌面陪伴智能体：有稳定人格、长期记忆、能被审批的行动能力，
 > 以及**可被评测、可被观测**的检索系统。
 > 它不追求"功能数量"，追求的是**做的事情值得信任**。
 
-> **本仓库状态**：已包含 2.x 的后端架构层（Runtime / Tool System / Tasks / Skills /
-> Scheduler / 联网研究 / 检索状态 / 协议校验）。界面仍是早期版本，任务面板、联网卡片、
-> 检索状态展示等 UI 尚未接入——这些**已明确列为技术债**（见 §16.1），不是"已完成"。
-> 完整的界面版本在作者本地仓库中开发，接入后同步到这里。
+> **本仓库状态**：已包含 2.x 后端架构层（Runtime / Tool System / Tasks / Skills /
+> Scheduler / 联网研究 / 检索状态 / 协议校验），以及 **v3 磨砂玻璃界面**（三栏布局、
+> 三 Tab 工作台、任务/联网卡片、顶栏活动指示）与轻量桌面启动器（`launcher.py`）。
+> 界面版式以作者实机为准；若你替换了示例人格，部分占位文案需要随之调整。
 
 ---
 
@@ -435,7 +435,7 @@ R@10 +4.2pp，但排序略降；在 24 条查询、152 块语料上属噪声范�
 
 | 维度 | 现状 |
 |---|---|
-| 测试 | **565 passed**（CI 覆盖的后端子集），67 个测试文件，约 8.7k 行 |
+| 测试 | **569 passed**（CI 覆盖的后端子集），67 个测试文件，约 8.7k 行 |
 | 代码 | 13.2k 行（`core/` + `ui/`） |
 | 分层 | 单元 / 集成 / UI 组件 / 协议 / 迁移，五类分开 |
 | CI | GitHub Actions：装依赖 → `pip check` → 后端子集（`hashing` 嵌入，不下载模型、不调 API） |
@@ -543,7 +543,7 @@ tests/                    # 55 个测试文件
 | Tier0 / Tier1 / Tier2 治理 | 已实现，默认关 | `ENABLE_OUTPUT_GUARD` 等 |
 | UI 三态 / 语音 / 情绪引擎 | **延后** | — |
 
-> 本仓库仅为后端 mirror，界面仍是早期版本；能力存在 ≠ 产品可见。
+> 2026-12-23 起界面已同步 v3 版；能力存在仍以对应开关为准（默认关闭多的能力在界面里同样要打开开关才可见）。
 
 ### 16.1 未完成的界面（本阶段已知技术债）
 
@@ -562,7 +562,7 @@ tests/                    # 55 个测试文件
 3. **语音只有 TTS 半边**：ASR 适配层未接，全双工未做。
 4. **MCP 未接**：工具来源仍是内置注册表；Adapter 设计已完成，未实现。
 5. **Files API 未做**：本地文档分析需要先定隐私边界（用户主动选择、只读、不自动入记忆）。
-6. **本仓库 UI 落后于后端**：任务面板、联网卡片、检索状态展示均未接入（见 §16.1）。
+6. **UI 与后端特性开关的联动**：部分后端能力仍默认关闭（见 §16.0），界面不会替你打开开关。
 
 ### 16.3 路线图
 

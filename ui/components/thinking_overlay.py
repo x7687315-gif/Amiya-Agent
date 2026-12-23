@@ -12,13 +12,15 @@ from ui.theme import c, t, sp, r, layout
 from ui.components.avatar import make_avatar
 from ui.design.avatar_provider import AvatarProvider
 
-# 检索清单项（对应设计稿）
-_RETRIEVAL_ITEMS = ["长期记忆", "最近事件", "Persona 规则"]
+# 检索清单项：对应真实的三类上下文来源（记忆命中 / 角色知识 / 关系状态）。
+# 早先是"长期记忆 / 最近事件 / Persona 规则"——"最近事件"并不存在独立检索，
+# 属于装饰性文案；换成真实来源，避免可视化比实现"更丰富"。
+_RETRIEVAL_ITEMS = ["长期记忆", "角色知识", "关系状态"]
 
 # 阶段 → (状态文案, 已完成的检索项)
 _PHASES = {
     "retrieving": ("助手正在检索你的记忆…", ["长期记忆"]),
-    "reasoning": ("助手正在整理思路…", ["长期记忆", "最近事件", "Persona 规则"]),
+    "reasoning": ("助手正在整理思路…", ["长期记忆", "角色知识", "关系状态"]),
 }
 
 
