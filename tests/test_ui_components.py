@@ -172,7 +172,7 @@ def test_on_phase_and_retrieval_status_drive_activity_indicator(persona):
     app.agent.last_retrieval_status = {"memory": {"status": "ok"}}
     app._show_retrieval_trace()
     assert panel._activity_level == "idle"
-    assert panel._activity_label.value == "空闲"
+    assert panel._activity_label.value == "在线待命"
 
 
 def test_handle_task_event_updates_activity_indicator(persona):
@@ -202,7 +202,7 @@ def test_handle_task_event_updates_activity_indicator(persona):
 
     app._handle_task_event(AgentEvent.create("r1", EventType.RUN_COMPLETED, 5))
     assert panel._activity_level == "idle"
-    assert panel._activity_label.value == "空闲"
+    assert panel._activity_label.value == "在线待命"
 
 
 def test_app_shutdown_closes_bridge_executor_and_scheduler():

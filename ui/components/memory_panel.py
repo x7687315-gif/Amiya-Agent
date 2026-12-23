@@ -285,7 +285,12 @@ class MemoryPanel(ft.Container):
         elif tab_key == "status":
             self._refresh_status()
 
-        page = getattr(self, "page", None)
+        # Flet 的 Control.page 是 property：未挂到页面时访问会 raise RuntimeError
+        # （不是返回 None），getattr 的默认值兜不住；这里显式降级为"无动画直接切换"。
+        try:
+            page = self.page
+        except RuntimeError:
+            page = None
         if page is not None and hasattr(page, "run_task") and prev_tab != tab_key:
             self._tab_anim_seq += 1
             seq = self._tab_anim_seq
